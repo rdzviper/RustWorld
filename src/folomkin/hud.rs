@@ -66,7 +66,7 @@ pub enum BarFill {
 struct SnackButton(usize);
 
 #[derive(Component)]
-struct DialogChoiceBtn(usize);
+pub struct DialogChoiceBtn(usize);
 
 const PANEL_BG: Color = Color::srgba(0.035, 0.055, 0.09, 0.72);
 const TEXT_MAIN: Color = Color::srgb(0.98, 0.96, 0.90);
