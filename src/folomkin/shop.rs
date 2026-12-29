@@ -7,8 +7,8 @@ use crate::island::{CITY_SCALE, CITY_X, CITY_Z};
 use crate::player::Player;
 use crate::state::GameState;
 
-use super::ShiftState;
 use super::storage::{DostavistaProfile, save_profile};
+use super::{ActiveModal, ShiftState};
 
 /// Центр здания «Пятёрочка» (мировые координаты: справа от старта курьера, между набережной и улицей).
 pub const SHOP_CENTER: Vec2 = Vec2::new(CITY_X + 24.0 * CITY_SCALE, CITY_Z + 31.5 * CITY_SCALE);
@@ -266,9 +266,11 @@ pub fn update_shop_interaction(
     mut profile: ResMut<DostavistaProfile>,
     player_q: Query<&Transform, With<Player>>,
 ) {
-    if *state.get() != GameState::Playing || shift.game_over {
+    if *state.get() != GameState::Playing || shift.is_terminal() {
         shift.near_shop = false;
-        shift.shop_open = false;
+        if shift.modal == ActiveModal::Shop {
+            shift.modal = ActiveModal::None;
+        }
         return;
     }
 
@@ -278,9 +280,9 @@ pub fn update_shop_interaction(
     let player_xz = Vec2::new(player_tf.translation.x, player_tf.translation.z);
     shift.near_shop = player_xz.distance(SHOP_ENTRANCE) <= 5.2;
 
-    if shift.shop_open {
+    if shift.modal == ActiveModal::Shop {
         if keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::KeyE) {
-            shift.shop_open = false;
+            shift.modal = ActiveModal::None;
             shift.esc_cooldown = 2;
             return;
         }
@@ -297,8 +299,9 @@ pub fn update_shop_interaction(
                 buy_snack(&mut shift, &mut profile, idx);
             }
         }
-    } else if shift.near_shop && keys.just_pressed(KeyCode::KeyE) {
-        shift.shop_open = true;
+    } else if shift.modal == ActiveModal::None && shift.near_shop && keys.just_pressed(KeyCode::KeyE)
+    {
+        shift.modal = ActiveModal::Shop;
     }
 }
 

@@ -9,8 +9,9 @@ use crate::player::Player;
 use crate::state::GameState;
 use crate::util::rng::Rng;
 
-use super::ShiftState;
+use super::dubrovka::DubrovkaMission;
 use super::storage::{DostavistaProfile, save_profile};
+use super::{ActiveModal, ShiftState};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OrderTier {
@@ -265,6 +266,7 @@ pub fn update_orders(
     mut shift: ResMut<ShiftState>,
     mut profile: ResMut<DostavistaProfile>,
     mut orders: ResMut<ActiveOrder>,
+    dubrovka: Res<DubrovkaMission>,
     beacon_mats: Res<OrderBeaconMaterials>,
     player_q: Query<&Transform, With<Player>>,
     mut beam_q: Query<
@@ -287,7 +289,7 @@ pub fn update_orders(
     let dt = time.delta_secs().min(0.1);
     shift.near_order = false;
 
-    if *state.get() != GameState::Playing || shift.game_over {
+    if *state.get() != GameState::Playing || shift.is_terminal() || dubrovka.is_active() {
         if let Ok((_, mut vis, _)) = beam_q.single_mut() {
             *vis = Visibility::Hidden;
         }
@@ -341,7 +343,7 @@ pub fn update_orders(
                 }
             }
             clear_order = true;
-        } else if !shift.shop_open {
+        } else if shift.modal == ActiveModal::None {
             let target = order.target_pos();
             let dist = player_xz.distance(target);
             shift.near_order = dist <= 5.2;

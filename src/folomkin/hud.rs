@@ -9,19 +9,26 @@ use crate::player::Player;
 use crate::state::GameState;
 use crate::ui::HudPrefs;
 
+use super::dubrovka::{
+    DIALOG_NODES, DubrovkaEnding, DubrovkaMission, DubrovkaPhase, FailReason, VICTORY_BONUS_RATING,
+    VICTORY_BONUS_RUB,
+};
 use super::orders::{ActiveOrder, OrderStage, OrderTier};
 use super::shop::{SHOP_ENTRANCE, SNACKS, buy_snack};
 use super::storage::DostavistaProfile;
-use super::{ShiftState, restart_shift};
+use super::{ActiveModal, ShiftState, restart_shift};
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub enum PanelKind {
     GameplayHud,
     BuffBadge,
+    DubrovkaBanner,
     PromptBox,
     ToastBox,
     ShopModal,
     GameOverModal,
+    DubrovkaDialogModal,
+    DubrovkaEndingModal,
 }
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
@@ -37,13 +44,29 @@ pub enum HudSlot {
     ToastText,
     ShopBalance,
     GameOverStats,
+    DialogSpeaker,
+    DialogBody,
+    DialogReaction,
+    DialogPolitenessText,
+    DialogAngerText,
+    DialogChoiceText(usize),
+    EndingTitle,
+    EndingBody,
+    EndingCredits,
+}
+
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub enum BarFill {
+    Satiety,
+    Politeness,
+    RafikAnger,
 }
 
 #[derive(Component)]
-pub struct SatietyFill;
+struct SnackButton(usize);
 
 #[derive(Component)]
-struct SnackButton(usize);
+struct DialogChoiceBtn(usize);
 
 const PANEL_BG: Color = Color::srgba(0.035, 0.055, 0.09, 0.72);
 const TEXT_MAIN: Color = Color::srgb(0.98, 0.96, 0.90);
@@ -211,7 +234,7 @@ pub fn setup_gameplay_hud(mut commands: Commands, assets: Res<AssetServer>) {
             ))
             .with_children(|bar| {
                 bar.spawn((
-                    SatietyFill,
+                    BarFill::Satiety,
                     Node {
                         width: percent(100.0),
                         height: percent(100.0),
@@ -536,6 +559,365 @@ pub fn setup_gameplay_hud(mut commands: Commands, assets: Res<AssetServer>) {
                     b.spawn((
                         Text::new("Начать новую смену (Enter)"),
                         TextFont {
+                            font: font_bold.clone().into(),
+                            font_size: FontSize::Px(18.0),
+                            ..default()
+                        },
+                        TextColor(Color::WHITE),
+                    ));
+                });
+            });
+        });
+
+    // ---- 6. Баннер запуска финала «ТЦ Дубровка» (верх-лево, под часами) -----
+    commands
+        .spawn((
+            Name::new("DubrovkaTriggerBanner"),
+            PanelKind::DubrovkaBanner,
+            Button,
+            Visibility::Hidden,
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(22.0),
+                top: px(152.0),
+                padding: UiRect::axes(px(16.0), px(10.0)),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(2.0),
+                border: UiRect::all(px(2.0)),
+                border_radius: BorderRadius::all(px(14.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.11, 0.22, 0.48, 0.92)),
+            BorderColor::all(GOLD),
+        ))
+        .observe(on_start_dubrovka_click)
+        .with_children(|b| {
+            b.spawn((
+                Text::new("★ [M] ФИНАЛ: ТЦ «Дубровка»"),
+                TextFont {
+                    font: font_bold.clone().into(),
+                    font_size: FontSize::Px(15.0),
+                    ..default()
+                },
+                TextColor(GOLD),
+            ));
+            b.spawn((
+                Text::new("Кликни или жми M — возврат без камер"),
+                TextFont {
+                    font: font_reg.clone().into(),
+                    font_size: FontSize::Px(12.0),
+                    ..default()
+                },
+                TextColor(TEXT_MAIN),
+            ));
+        });
+
+    // ---- 7. Модальное окно диалога с Гюзель и Рафиком -----------------------
+    commands
+        .spawn((
+            Name::new("DubrovkaDialogModal"),
+            PanelKind::DubrovkaDialogModal,
+            Visibility::Hidden,
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0.0),
+                top: px(0.0),
+                width: percent(100.0),
+                height: percent(100.0),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.02, 0.04, 0.08, 0.78)),
+        ))
+        .with_children(|root| {
+            root.spawn((
+                Node {
+                    width: px(700.0),
+                    padding: UiRect::axes(px(28.0), px(22.0)),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(10.0),
+                    border: UiRect::all(px(3.0)),
+                    border_radius: BorderRadius::all(px(20.0)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.06, 0.08, 0.14, 0.97)),
+                BorderColor::all(GOLD),
+            ))
+            .with_children(|card| {
+                // Шапка спикера
+                card.spawn((
+                    Node {
+                        padding: UiRect::axes(px(16.0), px(8.0)),
+                        border_radius: BorderRadius::all(px(12.0)),
+                        justify_content: JustifyContent::Center,
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgb(0.12, 0.24, 0.50)),
+                ))
+                .with_children(|hdr| {
+                    hdr.spawn((
+                        HudSlot::DialogSpeaker,
+                        Text::new("Гюзель (павильон ТЦ «Дубровка»)"),
+                        TextFont {
+                            font: font_bold.clone().into(),
+                            font_size: FontSize::Px(19.0),
+                            ..default()
+                        },
+                        TextColor(GOLD),
+                    ));
+                });
+
+                // Две шкалы: Вежливость и Гнев Рафика
+                card.spawn(Node {
+                    width: percent(100.0),
+                    flex_direction: FlexDirection::Row,
+                    column_gap: px(16.0),
+                    ..default()
+                })
+                .with_children(|row| {
+                    // Левая колонка: Вежливость
+                    row.spawn(Node {
+                        width: percent(50.0),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: px(4.0),
+                        ..default()
+                    })
+                    .with_children(|col| {
+                        col.spawn((
+                            HudSlot::DialogPolitenessText,
+                            Text::new("Вежливость: 70%"),
+                            TextFont {
+                                font: font_bold.clone().into(),
+                                font_size: FontSize::Px(13.0),
+                                ..default()
+                            },
+                            TextColor(CYAN),
+                        ));
+                        col.spawn((
+                            Node {
+                                width: percent(100.0),
+                                height: px(10.0),
+                                border_radius: BorderRadius::all(px(5.0)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.14)),
+                        ))
+                        .with_children(|bar| {
+                            bar.spawn((
+                                BarFill::Politeness,
+                                Node {
+                                    width: percent(70.0),
+                                    height: percent(100.0),
+                                    border_radius: BorderRadius::all(px(5.0)),
+                                    ..default()
+                                },
+                                BackgroundColor(CYAN),
+                            ));
+                        });
+                    });
+
+                    // Правая колонка: Гнев Рафика
+                    row.spawn(Node {
+                        width: percent(50.0),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: px(4.0),
+                        ..default()
+                    })
+                    .with_children(|col| {
+                        col.spawn((
+                            HudSlot::DialogAngerText,
+                            Text::new("Гнев Рафика: 65%"),
+                            TextFont {
+                                font: font_bold.clone().into(),
+                                font_size: FontSize::Px(13.0),
+                                ..default()
+                            },
+                            TextColor(RED),
+                        ));
+                        col.spawn((
+                            Node {
+                                width: percent(100.0),
+                                height: px(10.0),
+                                border_radius: BorderRadius::all(px(5.0)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.14)),
+                        ))
+                        .with_children(|bar| {
+                            bar.spawn((
+                                BarFill::RafikAnger,
+                                Node {
+                                    width: percent(65.0),
+                                    height: percent(100.0),
+                                    border_radius: BorderRadius::all(px(5.0)),
+                                    ..default()
+                                },
+                                BackgroundColor(RED),
+                            ));
+                        });
+                    });
+                });
+
+                // Реплика NPC
+                card.spawn((
+                    Node {
+                        padding: UiRect::axes(px(14.0), px(12.0)),
+                        border_radius: BorderRadius::all(px(12.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.11, 0.15, 0.23, 0.88)),
+                ))
+                .with_children(|box_| {
+                    box_.spawn((
+                        HudSlot::DialogBody,
+                        Text::new(""),
+                        TextFont {
+                            font: font_reg.clone().into(),
+                            font_size: FontSize::Px(15.0),
+                            ..default()
+                        },
+                        TextColor(TEXT_MAIN),
+                    ));
+                });
+
+                // Реакция на прошлый выбор / подсказка
+                card.spawn((
+                    HudSlot::DialogReaction,
+                    Text::new("Клавиши 1–4 или клик мышью по реплике"),
+                    TextFont {
+                        font: font_bold.clone().into(),
+                        font_size: FontSize::Px(13.0),
+                        ..default()
+                    },
+                    TextColor(GOLD),
+                ));
+
+                // 4 предсозданные кнопки вариантов ответа (лишние скрываются через Display::None)
+                for idx in 0..4 {
+                    card.spawn((
+                        Button,
+                        DialogChoiceBtn(idx),
+                        Node {
+                            padding: UiRect::axes(px(14.0), px(10.0)),
+                            border_radius: BorderRadius::all(px(12.0)),
+                            border: UiRect::all(px(1.5)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.13, 0.19, 0.29, 0.94)),
+                        BorderColor::all(Color::srgba(0.42, 0.72, 1.0, 0.50)),
+                    ))
+                    .observe(on_dialog_choice_click)
+                    .with_children(|btn| {
+                        btn.spawn((
+                            HudSlot::DialogChoiceText(idx),
+                            Text::new(""),
+                            TextFont {
+                                font: font_bold.clone().into(),
+                                font_size: FontSize::Px(14.0),
+                                ..default()
+                            },
+                            TextColor(TEXT_MAIN),
+                        ));
+                    });
+                }
+            });
+        });
+
+    // ---- 8. Финальный экран концовки «ТЦ Дубровка» + титры ------------------
+    commands
+        .spawn((
+            Name::new("DubrovkaEndingModal"),
+            PanelKind::DubrovkaEndingModal,
+            Visibility::Hidden,
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0.0),
+                top: px(0.0),
+                width: percent(100.0),
+                height: percent(100.0),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.02, 0.03, 0.06, 0.84)),
+        ))
+        .with_children(|root| {
+            root.spawn((
+                Node {
+                    width: px(660.0),
+                    padding: UiRect::axes(px(32.0), px(24.0)),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    row_gap: px(12.0),
+                    border: UiRect::all(px(3.0)),
+                    border_radius: BorderRadius::all(px(22.0)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.06, 0.08, 0.14, 0.97)),
+                BorderColor::all(GOLD),
+            ))
+            .with_children(|card| {
+                card.spawn((
+                    HudSlot::EndingTitle,
+                    Text::new("МИССИЯ ВЫПОЛНЕНА"),
+                    TextFont {
+                        font: font_bold.clone().into(),
+                        font_size: FontSize::Px(28.0),
+                        ..default()
+                    },
+                    TextColor(GOLD),
+                ));
+                card.spawn((
+                    HudSlot::EndingBody,
+                    Text::new(""),
+                    TextFont {
+                        font: font_reg.clone().into(),
+                        font_size: FontSize::Px(14.5),
+                        ..default()
+                    },
+                    TextColor(TEXT_MAIN),
+                ));
+                card.spawn((
+                    Node {
+                        margin: UiRect::top(px(4.0)),
+                        padding: UiRect::axes(px(16.0), px(10.0)),
+                        border_radius: BorderRadius::all(px(12.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.10, 0.14, 0.22, 0.85)),
+                ))
+                .with_children(|cred| {
+                    cred.spawn((
+                        HudSlot::EndingCredits,
+                        Text::new(
+                            "────────  FOLOMKIN LIFE  ────────\n\
+                             Мир: RustWorld (Folombas) · Геймплей и финал «ТЦ Дубровка»: rdzviper\n\
+                             Движок: Bevy + WebGPU · Рекорды сохранены локально. Спасибо за смену!",
+                        ),
+                        TextFont {
+                            font: font_reg.into(),
+                            font_size: FontSize::Px(12.5),
+                            ..default()
+                        },
+                        TextColor(TEXT_SOFT),
+                    ));
+                });
+                card.spawn((
+                    Button,
+                    Node {
+                        margin: UiRect::top(px(6.0)),
+                        padding: UiRect::axes(px(32.0), px(13.0)),
+                        border_radius: BorderRadius::all(px(14.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgb(0.20, 0.68, 0.96)),
+                ))
+                .observe(on_restart_click)
+                .with_children(|b| {
+                    b.spawn((
+                        Text::new("Начать новую смену (Enter)"),
+                        TextFont {
                             font: font_bold.into(),
                             font_size: FontSize::Px(18.0),
                             ..default()
@@ -559,39 +941,86 @@ fn on_buy_snack_click(
 }
 
 fn on_close_shop_click(_activate: On<Activate>, mut shift: ResMut<ShiftState>) {
-    shift.shop_open = false;
+    if shift.modal == ActiveModal::Shop {
+        shift.modal = ActiveModal::None;
+        shift.esc_cooldown = 2;
+    }
 }
 
+fn on_start_dubrovka_click(
+    _activate: On<Activate>,
+    mut shift: ResMut<ShiftState>,
+    mut mission: ResMut<DubrovkaMission>,
+) {
+    if mission.phase == DubrovkaPhase::Available && shift.modal == ActiveModal::None {
+        mission.start(&mut shift);
+    }
+}
+
+fn on_dialog_choice_click(
+    activate: On<Activate>,
+    buttons: Query<&DialogChoiceBtn>,
+    mut shift: ResMut<ShiftState>,
+    mut profile: ResMut<DostavistaProfile>,
+    mut mission: ResMut<DubrovkaMission>,
+) {
+    if let Ok(btn) = buttons.get(activate.entity) {
+        mission.choose_dialog(btn.0, &mut shift, &mut profile);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn on_restart_click(
     _activate: On<Activate>,
     mut shift: ResMut<ShiftState>,
+    profile: Res<DostavistaProfile>,
     mut orders: ResMut<ActiveOrder>,
+    mut dubrovka: ResMut<DubrovkaMission>,
     mut player_q: Query<&mut Transform, With<Player>>,
     mut tp: ResMut<ThirdPersonRig>,
 ) {
-    restart_shift(&mut shift, &mut orders, &mut player_q, &mut tp);
+    if shift.is_terminal() {
+        restart_shift(
+            &mut shift,
+            &profile,
+            &mut orders,
+            &mut dubrovka,
+            &mut player_q,
+            &mut tp,
+        );
+    }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn handle_gameover_keys(
     keys: Res<ButtonInput<KeyCode>>,
     state: Res<State<GameState>>,
     mut shift: ResMut<ShiftState>,
+    profile: Res<DostavistaProfile>,
     mut orders: ResMut<ActiveOrder>,
+    mut dubrovka: ResMut<DubrovkaMission>,
     mut player_q: Query<&mut Transform, With<Player>>,
     mut tp: ResMut<ThirdPersonRig>,
 ) {
-    if *state.get() != GameState::Playing || !shift.game_over {
+    if *state.get() != GameState::Playing || !shift.is_terminal() {
         return;
     }
     if keys.just_pressed(KeyCode::Enter)
         || keys.just_pressed(KeyCode::NumpadEnter)
         || keys.just_pressed(KeyCode::Space)
     {
-        restart_shift(&mut shift, &mut orders, &mut player_q, &mut tp);
+        restart_shift(
+            &mut shift,
+            &profile,
+            &mut orders,
+            &mut dubrovka,
+            &mut player_q,
+            &mut tp,
+        );
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn update_gameplay_hud(
     time: Res<Time>,
     state: Res<State<GameState>>,
@@ -599,25 +1028,51 @@ pub fn update_gameplay_hud(
     shift: Res<ShiftState>,
     profile: Res<DostavistaProfile>,
     orders: Res<ActiveOrder>,
+    dubrovka: Res<DubrovkaMission>,
     player_q: Query<&Transform, With<Player>>,
     cam_q: Query<&Transform, (With<Camera3d>, Without<Player>)>,
     mut panels_q: Query<(&PanelKind, &mut Visibility)>,
+    mut choice_btns_q: Query<
+        (&DialogChoiceBtn, &mut Node, &mut Visibility),
+        (Without<PanelKind>, Without<BarFill>),
+    >,
     mut slots_q: Query<(&HudSlot, &mut Text, &mut TextColor)>,
-    mut bar_q: Query<(&mut Node, &mut BackgroundColor), With<SatietyFill>>,
+    mut bar_q: Query<(&BarFill, &mut Node, &mut BackgroundColor)>,
 ) {
     let playing = *state.get() == GameState::Playing;
-    let show_hud = playing && !prefs.hidden && !shift.game_over;
+    let show_hud = playing && !prefs.hidden && !shift.is_terminal();
 
     for (kind, mut vis) in &mut panels_q {
         let want = match kind {
-            PanelKind::GameplayHud => show_hud,
-            PanelKind::BuffBadge => show_hud && shift.chicory_timer > 0.0,
-            PanelKind::PromptBox => {
-                show_hud && !shift.shop_open && (shift.near_shop || shift.near_order)
+            PanelKind::GameplayHud => show_hud && shift.modal != ActiveModal::DubrovkaDialog,
+            PanelKind::BuffBadge => {
+                show_hud && shift.modal != ActiveModal::DubrovkaDialog && shift.chicory_timer > 0.0
             }
-            PanelKind::ToastBox => playing && shift.toast_timer > 0.0 && !shift.toast_text.is_empty(),
-            PanelKind::ShopModal => playing && shift.shop_open && !shift.game_over,
-            PanelKind::GameOverModal => playing && shift.game_over,
+            PanelKind::DubrovkaBanner => {
+                show_hud
+                    && shift.modal == ActiveModal::None
+                    && dubrovka.phase == DubrovkaPhase::Available
+            }
+            PanelKind::PromptBox => {
+                show_hud
+                    && shift.modal == ActiveModal::None
+                    && (shift.near_shop || shift.near_order || dubrovka.near_pavilion.is_some())
+            }
+            PanelKind::ToastBox => {
+                playing
+                    && !shift.is_terminal()
+                    && shift.modal != ActiveModal::DubrovkaDialog
+                    && shift.toast_timer > 0.0
+                    && !shift.toast_text.is_empty()
+            }
+            PanelKind::ShopModal => playing && shift.modal == ActiveModal::Shop,
+            PanelKind::GameOverModal => playing && shift.modal == ActiveModal::GameOver,
+            PanelKind::DubrovkaDialogModal => {
+                playing && shift.modal == ActiveModal::DubrovkaDialog
+            }
+            PanelKind::DubrovkaEndingModal => {
+                playing && shift.modal == ActiveModal::DubrovkaEnding
+            }
         };
         let v = if want {
             Visibility::Visible
@@ -631,6 +1086,26 @@ pub fn update_gameplay_hud(
 
     if !playing {
         return;
+    }
+
+    let active_dialog_node = match dubrovka.phase {
+        DubrovkaPhase::Dialog(idx) => DIALOG_NODES.get(idx),
+        _ => None,
+    };
+    for (btn, mut node, mut vis) in &mut choice_btns_q {
+        let show = active_dialog_node.is_some_and(|n| btn.0 < n.choices.len());
+        let want_display = if show { Display::Flex } else { Display::None };
+        if node.display != want_display {
+            node.display = want_display;
+        }
+        let want_vis = if show {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+        if *vis != want_vis {
+            *vis = want_vis;
+        }
     }
 
     let player_xz = player_q
@@ -660,41 +1135,90 @@ pub fn update_gameplay_hud(
     } else {
         GREEN
     };
+    let polite_color = if dubrovka.politeness >= 60 {
+        GREEN
+    } else if dubrovka.politeness >= 35 {
+        GOLD
+    } else {
+        RED
+    };
+    let anger_color = if dubrovka.rafik_anger >= 75 {
+        RED
+    } else if dubrovka.rafik_anger >= 45 {
+        Color::srgb(1.0, 0.58, 0.16)
+    } else {
+        GREEN
+    };
 
-    if let Ok((mut node, mut bg)) = bar_q.single_mut() {
-        node.width = percent(shift.satiety.clamp(0.0, 100.0));
-        bg.0 = sat_color;
+    for (fill, mut node, mut bg) in &mut bar_q {
+        match fill {
+            BarFill::Satiety => {
+                node.width = percent(shift.satiety.clamp(0.0, 100.0));
+                bg.0 = sat_color;
+            }
+            BarFill::Politeness => {
+                node.width = percent(dubrovka.politeness.clamp(0, 100) as f32);
+                bg.0 = polite_color;
+            }
+            BarFill::RafikAnger => {
+                node.width = percent(dubrovka.rafik_anger.clamp(0, 100) as f32);
+                bg.0 = anger_color;
+            }
+        }
     }
 
     for (slot, mut text, mut color) in &mut slots_q {
         match slot {
-            HudSlot::OrderLine => {
-                if let Some(o) = &orders.current {
-                    let delta = o.target_pos() - player_xz;
+            HudSlot::OrderLine => match dubrovka.phase {
+                DubrovkaPhase::GoToMall => {
+                    let delta = dubrovka.mall_pos - player_xz;
                     let dist = delta.length().round() as i32;
                     let arrow = compass_arrow(cam_fwd, cam_right, delta);
-                    let action = match o.stage {
-                        OrderStage::Pickup => "Забрать",
-                        OrderStage::Deliver => "Доставить",
-                    };
-                    text.0 = format!(
-                        "{arrow} {}: {action} ({}, {dist} м) · {} ₽ · {}",
-                        o.tier.label(),
-                        o.target_zone(),
-                        o.reward_rub,
-                        fmt_timer(o.time_left)
-                    );
-                    color.0 = match (o.stage, o.tier) {
-                        (_, _) if o.time_left < 12.0 => RED,
-                        (OrderStage::Deliver, _) => GREEN,
-                        (OrderStage::Pickup, OrderTier::Fat) => Color::srgb(1.0, 0.68, 0.16),
-                        _ => GOLD,
-                    };
-                } else {
-                    text.0 = "Ждём новый жирный заказик…".to_string();
-                    color.0 = TEXT_SOFT;
+                    text.0 = format!("{arrow} ★ ФИНАЛ: ТЦ «Дубровка» ({dist} м) — возврат без камер");
+                    color.0 = Color::srgb(1.0, 0.62, 0.95);
                 }
-            }
+                DubrovkaPhase::FindPavilion => {
+                    if let Some((pos, label, rem)) = dubrovka.nearest_unchecked_pavilion(player_xz)
+                    {
+                        let delta = pos - player_xz;
+                        let dist = delta.length().round() as i32;
+                        let arrow = compass_arrow(cam_fwd, cam_right, delta);
+                        text.0 = format!(
+                            "{arrow} ★ ТЦ «Дубровка»: проверь {label} ({dist} м · осталось {rem})"
+                        );
+                    } else {
+                        text.0 = "★ ТЦ «Дубровка»: ищи нужный павильон".to_string();
+                    }
+                    color.0 = CYAN;
+                }
+                _ => {
+                    if let Some(o) = &orders.current {
+                        let delta = o.target_pos() - player_xz;
+                        let dist = delta.length().round() as i32;
+                        let arrow = compass_arrow(cam_fwd, cam_right, delta);
+                        let action = match o.stage {
+                            OrderStage::Pickup => "Забрать",
+                            OrderStage::Deliver => "Доставить",
+                        };
+                        text.0 = format!(
+                            "{arrow} {}: {action} ({}, {dist} м) · {} ₽ · {}",
+                            o.tier.label(),
+                            o.target_zone(),
+                            o.reward_rub,
+                            fmt_timer(o.time_left)
+                        );
+                        color.0 = match (o.stage, o.tier) {
+                            (_, _) if o.time_left < 12.0 => RED,
+                            (OrderStage::Deliver, _) => GREEN,
+                            (OrderStage::Pickup, OrderTier::Fat) => Color::srgb(1.0, 0.68, 0.16),
+                            _ => GOLD,
+                        };
+                    } else {
+                        text.0 = "Ждём новый жирный заказик…".to_string();
+                        color.0 = TEXT_SOFT;
+                    }
+                }
+            },
             HudSlot::ShopLine => {
                 if shift.satiety < 25.0 {
                     text.0 = format!("{shop_arrow} СРОЧНО В ПЯТЁРОЧКУ ЗА ВКУСНЯШКАМИ: {shop_dist} м");
@@ -724,7 +1248,11 @@ pub fn update_gameplay_hud(
                 text.0 = format!("Цикорий: {:.0} с (бег +15%, голод ×0.5)", shift.chicory_timer);
             }
             HudSlot::PromptText => {
-                if shift.near_shop {
+                if let Some(pav_idx) = dubrovka.near_pavilion
+                    && let Some(pav) = dubrovka.pavilions.get(pav_idx)
+                {
+                    text.0 = format!("[E] Зайти в павильон ({})", pav.label);
+                } else if shift.near_shop {
                     text.0 = "[E] Зайти в «Пятёрочку» за вкусняшками".to_string();
                 } else if let Some(o) = &orders.current {
                     text.0 = match o.stage {
@@ -743,7 +1271,7 @@ pub fn update_gameplay_hud(
                 );
             }
             HudSlot::GameOverStats => {
-                if shift.game_over {
+                if shift.modal == ActiveModal::GameOver {
                     let mut hist = String::new();
                     for (i, rec) in profile.history.iter().take(3).enumerate() {
                         hist.push_str(&format!(
@@ -769,6 +1297,110 @@ pub fn update_gameplay_hud(
                     );
                 }
             }
+            HudSlot::DialogSpeaker => {
+                if let Some(node) = active_dialog_node {
+                    text.0 = node.speaker.to_string();
+                }
+            }
+            HudSlot::DialogBody => {
+                if let Some(node) = active_dialog_node {
+                    text.0 = node.text.to_string();
+                }
+            }
+            HudSlot::DialogReaction => {
+                if dubrovka.last_reaction.is_empty() {
+                    text.0 = "Клавиши 1–4 или клик мышью по реплике".to_string();
+                    color.0 = TEXT_SOFT;
+                } else {
+                    text.0 = dubrovka.last_reaction.clone();
+                    color.0 = GOLD;
+                }
+            }
+            HudSlot::DialogPolitenessText => {
+                text.0 = format!("Вежливость: {}%", dubrovka.politeness);
+                color.0 = polite_color;
+            }
+            HudSlot::DialogAngerText => {
+                text.0 = format!("Гнев Рафика: {}%", dubrovka.rafik_anger);
+                color.0 = anger_color;
+            }
+            HudSlot::DialogChoiceText(idx) => {
+                if let Some(node) = active_dialog_node
+                    && let Some(choice) = node.choices.get(*idx)
+                {
+                    text.0 = format!("[{}] {}", idx + 1, choice.label);
+                }
+            }
+            HudSlot::EndingTitle => {
+                if let DubrovkaPhase::Ending(ending) = dubrovka.phase {
+                    match ending {
+                        DubrovkaEnding::Victory => {
+                            text.0 = "МИССИЯ ВЫПОЛНЕНА · ТЦ «ДУБРОВКА»".to_string();
+                            color.0 = GOLD;
+                        }
+                        DubrovkaEnding::Failure(FailReason::RafikExploded) => {
+                            text.0 = "ФИНАЛ ПРОВАЛЕН · РАФИК ВЗОРВАЛСЯ".to_string();
+                            color.0 = RED;
+                        }
+                        DubrovkaEnding::Failure(FailReason::Fled) => {
+                            text.0 = "ФИНАЛ ПРОВАЛЕН · ДАЛ ДЁРУ".to_string();
+                            color.0 = RED;
+                        }
+                        DubrovkaEnding::Failure(FailReason::Starved) => {
+                            text.0 = "ФИНАЛ ПРОВАЛЕН · СИЛЫ ЗАКОНЧИЛИСЬ".to_string();
+                            color.0 = RED;
+                        }
+                    }
+                }
+            }
+            HudSlot::EndingBody => {
+                if let DubrovkaPhase::Ending(ending) = dubrovka.phase {
+                    let story = match ending {
+                        DubrovkaEnding::Victory => format!(
+                            "Рафик выдохнул, признал, что ты пришёл «как настоящий мужик — без камер»,\n\
+                             и велел Гюзель закрыть возврат и выдать тебе премию!\n\n\
+                             Отзыв в Достависте (★★★★★ 5.0):\n\
+                             «Вежливый, стрессоустойчивый курьер. Привёз возврат лично в ТЦ „Дубровка“,\n\
+                             достойно выдержал разговор по понятиям. Премиальный сервис!»\n\n\
+                             Награда за финал: +{VICTORY_BONUS_RUB} ₽ · +{VICTORY_BONUS_RATING} рейтинга Достависты"
+                        ),
+                        DubrovkaEnding::Failure(FailReason::RafikExploded) => {
+                            "Терпения не хватило — Рафик перешёл на ультразвук, накричал на всю Дубровку\n\
+                             и пожаловался в поддержку Достависты. Возврат пришлось оставить на прилавке.\n\n\
+                             Отзыв в Достависте (★☆☆☆☆ 1.0):\n\
+                             «Дерзкий курьер, пререкался по телефону, подставил всех наших братьев и сестёр!\n\
+                             Больше не вызывайте его в ТЦ „Дубровка“!»"
+                                .to_string()
+                        }
+                        DubrovkaEnding::Failure(FailReason::Fled) => {
+                            "Ты решил не испытывать судьбу и технично дал дёру из ТЦ «Дубровка» до метро,\n\
+                             пока Рафик раскручивал разговор по понятиям. Возврат остался незакрытым.\n\n\
+                             Отзыв в Достависте (★☆☆☆☆ 1.0):\n\
+                             «Курьер бросил трубку и убежал из павильона. В ТЦ больше не пускать!»"
+                                .to_string()
+                        }
+                        DubrovkaEnding::Failure(FailReason::Starved) => {
+                            "Сытость упала до нуля прямо на пути к павильону Рафика!\n\
+                             Надо было заскочить в «Пятёрочку» за кружкой цикория и булочкой перед походом.\n\n\
+                             Отзыв в Достависте (★☆☆☆☆ 1.0):\n\
+                             «Курьер не дошёл до павильона — сказал, что сел и Samsung S8+, и сам курьер.»"
+                                .to_string()
+                        }
+                    };
+                    text.0 = format!(
+                        "{story}\n\n\
+                         За смену: {} заказов · {} ₽ · +{} рейтинга\n\
+                         Общий рейтинг Достависты: {} ({}) · Рекорд смены: +{}",
+                        shift.shift_delivered,
+                        shift.shift_earned,
+                        shift.shift_rating,
+                        profile.total_rating,
+                        profile.rank(),
+                        profile.best_shift_rating,
+                    );
+                }
+            }
+            HudSlot::EndingCredits => {}
         }
     }
 }

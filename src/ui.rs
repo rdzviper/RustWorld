@@ -210,9 +210,7 @@ fn hotkeys(
     mut next: ResMut<NextState<GameState>>,
     shift: Option<Res<crate::folomkin::ShiftState>>,
 ) {
-    let modal_open = shift
-        .as_deref()
-        .is_some_and(|s| s.shop_open || s.game_over || s.esc_cooldown > 0);
+    let modal_open = shift.as_deref().is_some_and(|s| s.blocks_escape());
     if keys.just_pressed(KeyCode::Escape) && !modal_open {
         next.set(GameState::Menu);
     }

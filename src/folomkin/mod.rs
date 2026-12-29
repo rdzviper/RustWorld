@@ -4,6 +4,7 @@
 //! обновлений из `upstream` (`Folombas/RustWorld`).
 
 pub mod collisions;
+pub mod dubrovka;
 pub mod hud;
 pub mod orders;
 pub mod shop;
@@ -35,6 +36,7 @@ impl Plugin for FolomkinGamePlugin {
             .insert_resource(storage::load_profile())
             .init_resource::<orders::ActiveOrder>()
             .init_resource::<collisions::WorldColliders>()
+            .init_resource::<dubrovka::DubrovkaMission>()
             .add_systems(
                 Startup,
                 (
@@ -42,6 +44,7 @@ impl Plugin for FolomkinGamePlugin {
                     orders::init_order_spots,
                     orders::spawn_order_beacons,
                     shop::spawn_pyaterochka,
+                    dubrovka::spawn_dubrovka_world,
                 )
                     .in_set(SetupSet::Environment),
             )
@@ -50,6 +53,7 @@ impl Plugin for FolomkinGamePlugin {
                 Update,
                 (
                     tick_hunger_and_buffs,
+                    dubrovka::update_dubrovka,
                     orders::update_orders,
                     shop::update_shop_interaction,
                     hud::update_gameplay_hud,
@@ -60,6 +64,17 @@ impl Plugin for FolomkinGamePlugin {
     }
 }
 
+/// Единый источник правды об активном модальном окне (взаимное исключение модалок и хоткеев).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ActiveModal {
+    #[default]
+    None,
+    Shop,
+    DubrovkaDialog,
+    DubrovkaEnding,
+    GameOver,
+}
+
 #[derive(Resource, Debug, Clone)]
 pub struct ShiftState {
     pub money: i32,
@@ -68,8 +83,7 @@ pub struct ShiftState {
     pub shift_delivered: u32,
     pub shift_earned: i32,
     pub chicory_timer: f32,
-    pub shop_open: bool,
-    pub game_over: bool,
+    pub modal: ActiveModal,
     pub esc_cooldown: u8,
     pub near_shop: bool,
     pub near_order: bool,
@@ -86,8 +100,7 @@ impl Default for ShiftState {
             shift_delivered: 0,
             shift_earned: 0,
             chicory_timer: 0.0,
-            shop_open: false,
-            game_over: false,
+            modal: ActiveModal::None,
             esc_cooldown: 0,
             near_shop: false,
             near_order: false,
@@ -99,9 +112,26 @@ impl Default for ShiftState {
 }
 
 impl ShiftState {
-    /// Движение курьера заблокировано на экране магазина или Game Over.
+    /// Движение курьера заблокировано при любом открытом модальном окне.
     pub fn movement_locked(&self) -> bool {
-        self.shop_open || self.game_over
+        self.modal != ActiveModal::None
+    }
+
+    /// Голод на паузе в магазине, в диалоге с Рафиком, на титрах и при Game Over.
+    pub fn hunger_paused(&self) -> bool {
+        self.modal != ActiveModal::None
+    }
+
+    /// Блокирует возврат в главное меню по `Esc` (чтобы `Esc` закрывал текущую модалку).
+    pub fn blocks_escape(&self) -> bool {
+        self.modal != ActiveModal::None || self.esc_cooldown > 0
+    }
+
+    pub fn is_terminal(&self) -> bool {
+        matches!(
+            self.modal,
+            ActiveModal::GameOver | ActiveModal::DubrovkaEnding
+        )
     }
 
     /// Скорость перемещения с учётом бега (`Shift`), баффа цикория и слабости от голода.
@@ -144,6 +174,7 @@ fn tick_hunger_and_buffs(
     state: Res<State<GameState>>,
     mut shift: ResMut<ShiftState>,
     mut profile: ResMut<storage::DostavistaProfile>,
+    mut dubrovka: ResMut<dubrovka::DubrovkaMission>,
     player_q: Query<&PlayerMovement, With<Player>>,
 ) {
     let dt = time.delta_secs().min(0.1);
@@ -152,7 +183,7 @@ fn tick_hunger_and_buffs(
         shift.toast_timer = (shift.toast_timer - dt).max(0.0);
     }
 
-    if *state.get() != GameState::Playing || shift.game_over {
+    if *state.get() != GameState::Playing || shift.is_terminal() {
         return;
     }
 
@@ -160,7 +191,7 @@ fn tick_hunger_and_buffs(
         shift.chicory_timer = (shift.chicory_timer - dt).max(0.0);
     }
 
-    if shift.shop_open {
+    if shift.hunger_paused() {
         return;
     }
 
@@ -169,23 +200,29 @@ fn tick_hunger_and_buffs(
     shift.satiety = (shift.satiety - drain * dt).max(0.0);
 
     if shift.satiety <= 0.0 {
-        shift.game_over = true;
-        shift.shop_open = false;
-        profile.record_shift(shift.shift_rating, shift.shift_delivered, shift.shift_earned);
-        storage::save_profile(&profile);
+        if dubrovka.is_in_field() {
+            dubrovka.trigger_starved(&mut shift, &mut profile);
+        } else {
+            shift.modal = ActiveModal::GameOver;
+            profile.record_shift(shift.shift_rating, shift.shift_delivered, shift.shift_earned);
+            storage::save_profile(&profile);
+        }
     }
 }
 
-/// Полный перезапуск смены после Game Over.
+/// Полный перезапуск смены после Game Over или финала «ТЦ Дубровка».
 pub fn restart_shift(
     shift: &mut ShiftState,
+    profile: &storage::DostavistaProfile,
     orders: &mut orders::ActiveOrder,
+    dubrovka: &mut dubrovka::DubrovkaMission,
     player_q: &mut Query<&mut Transform, With<Player>>,
     tp: &mut ThirdPersonRig,
 ) {
     shift.reset();
     orders.current = None;
     orders.respawn_timer = 1.0;
+    dubrovka.reset(profile);
     if let Ok(mut tf) = player_q.single_mut() {
         tf.translation = Vec3::new(CITY_X, 0.0, CITY_Z + 20.0);
         tf.rotation = Quat::from_rotation_y(std::f32::consts::PI);
