@@ -143,11 +143,14 @@ fn setup_player_scene(
 }
 
 /// Движение игрока: WASD относительно камеры.
+#[allow(clippy::too_many_arguments)]
 fn player_movement(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
     state: Res<State<GameState>>,
     shift: Option<Res<crate::folomkin::ShiftState>>,
+    colliders: Option<Res<crate::folomkin::collisions::WorldColliders>>,
+    water: Option<Res<crate::island::water::WaterSim>>,
     mut player_q: Query<(&mut Transform, &mut PlayerMovement), With<Player>>,
     camera_q: Query<&Transform, (With<Camera3d>, Without<Player>)>,
 ) {
@@ -191,6 +194,7 @@ fn player_movement(
         }
     };
 
+    let prev_xz = Vec2::new(transform.translation.x, transform.translation.z);
     if dir != Vec2::ZERO {
         dir = dir.normalize();
         // Направление относительно камеры (проекция на землю).
@@ -215,11 +219,21 @@ fn player_movement(
         movement.speed = 0.0;
     }
 
-    // Ограничение вbounds острова.
-    transform.translation.x = transform.translation.x.clamp(-430.0, 430.0);
-    transform.translation.z = transform.translation.z.clamp(-400.0, 440.0);
-    // Держим на уровне земли (плато города y=0).
-    transform.translation.y = 0.0;
+    // Ограничение в пределах острова + разрешение 2D-коллизий со зданиями/водой/мостами.
+    let clamped = Vec2::new(
+        transform.translation.x.clamp(-430.0, 430.0),
+        transform.translation.z.clamp(-400.0, 440.0),
+    );
+    if let Some(col) = colliders.as_deref() {
+        let (resolved, ground_y) = col.resolve_player(prev_xz, clamped, water.as_deref());
+        transform.translation.x = resolved.x;
+        transform.translation.z = resolved.y;
+        transform.translation.y = ground_y;
+    } else {
+        transform.translation.x = clamped.x;
+        transform.translation.z = clamped.y;
+        transform.translation.y = 0.0;
+    }
 }
 
 /// Переключение анимаций: idle / walk / jog в зависимости от скорости.

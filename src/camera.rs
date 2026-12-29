@@ -93,6 +93,7 @@ pub struct ThirdPersonRig {
     pub shoulder_offset: f32,
     pub fov_deg: f32,
     current_fov: f32,
+    clipped_distance: f32,
     smoothed_focus: Option<Vec3>,
     manual_cooldown: f32,
 }
@@ -107,6 +108,7 @@ impl Default for ThirdPersonRig {
             shoulder_offset: 0.35,
             fov_deg: 60.0,
             current_fov: 60.0,
+            clipped_distance: 4.2,
             smoothed_focus: None,
             manual_cooldown: 0.0,
         }
@@ -117,6 +119,7 @@ impl ThirdPersonRig {
     /// Сбрасывает сглаживание, чтобы при входе в режим камера сразу встала за спину.
     pub fn snap_next_frame(&mut self) {
         self.smoothed_focus = None;
+        self.clipped_distance = self.distance;
         self.manual_cooldown = 0.0;
     }
 }
@@ -330,6 +333,7 @@ fn apply_camera(
     mode: Res<CameraMode>,
     rig: Res<CameraRig>,
     mut tp: ResMut<ThirdPersonRig>,
+    colliders: Option<Res<crate::folomkin::collisions::WorldColliders>>,
     player_q: Query<(&Transform, &PlayerMovement), (With<Player>, Without<Camera3d>)>,
     mut cam_q: Query<(&mut Transform, &mut Projection), (With<Camera3d>, Without<Player>)>,
 ) {
@@ -384,9 +388,27 @@ fn apply_camera(
                 let pivot = focus + Vec3::Y * tp.height + right * tp.shoulder_offset;
 
                 let cp = tp.pitch.cos();
-                let offset =
-                    Vec3::new(cp * tp.yaw.sin(), tp.pitch.sin(), cp * tp.yaw.cos()) * tp.distance;
-                let mut eye = pivot + offset;
+                let dir_unit = Vec3::new(cp * tp.yaw.sin(), tp.pitch.sin(), cp * tp.yaw.cos());
+                let desired_eye = pivot + dir_unit * tp.distance;
+                let target_dist = if let Some(col) = colliders.as_deref() {
+                    let frac = col.clip_camera_ray(
+                        Vec2::new(focus.x, focus.z),
+                        Vec2::new(desired_eye.x, desired_eye.z),
+                    );
+                    tp.distance * frac
+                } else {
+                    tp.distance
+                };
+                // Пружина: быстро притягиваем при стене, плавно отпускаем на просторе.
+                let k = if target_dist < tp.clipped_distance {
+                    24.0
+                } else {
+                    7.0
+                };
+                tp.clipped_distance +=
+                    (target_dist - tp.clipped_distance) * (1.0 - (-k * dt).exp());
+
+                let mut eye = pivot + dir_unit * tp.clipped_distance;
                 // Камера не проваливается под землю при низком угле обзора.
                 eye.y = eye.y.max(focus.y + 0.45);
 

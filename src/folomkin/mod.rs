@@ -3,6 +3,7 @@
 //! Весь код изолирован в `src/folomkin/` согласно `MANIFEST.md` для бесшовных
 //! обновлений из `upstream` (`Folombas/RustWorld`).
 
+pub mod collisions;
 pub mod hud;
 pub mod orders;
 pub mod shop;
@@ -33,9 +34,11 @@ impl Plugin for FolomkinGamePlugin {
         app.insert_resource(ShiftState::default())
             .insert_resource(storage::load_profile())
             .init_resource::<orders::ActiveOrder>()
+            .init_resource::<collisions::WorldColliders>()
             .add_systems(
                 Startup,
                 (
+                    collisions::build_colliders,
                     orders::init_order_spots,
                     orders::spawn_order_beacons,
                     shop::spawn_pyaterochka,
