@@ -612,7 +612,8 @@ impl PlanBuilder {
             for &f in fracs {
                 let z = z0 + (z1 - z0) * f;
                 for s in [-1.0f32, 1.0f32] {
-                    let px = x + s * (width * 0.5 - 0.42);
+                    // Place lamp on the bridge sidewalk, cleanly clear of the parapet/railing.
+                    let px = x + s * (width * 0.5 - 1.15);
                     self.add_lamp(vec2(px, z), LampKind::Bridge, true);
                 }
             }

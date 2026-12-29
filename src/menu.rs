@@ -32,9 +32,8 @@ const BUTTON_IDLE: Color = Color::srgb(0.98, 0.80, 0.42);
 const BUTTON_HOVER: Color = Color::srgb(1.0, 0.89, 0.60);
 const BUTTON_PRESSED: Color = Color::srgb(0.86, 0.66, 0.30);
 
-const TEXT_MAIN: Color = Color::srgb(0.99, 0.95, 0.86);
+const TITLE_SKY_BG: Color = Color::srgb(0.20, 0.68, 0.96);
 const TEXT_SOFT: Color = Color::srgb(0.82, 0.87, 0.94);
-const TEXT_ACCENT: Color = Color::srgb(0.98, 0.84, 0.56);
 
 fn spawn_menu(mut commands: Commands, assets: Res<AssetServer>) {
     if std::env::var_os("RW_NO_MENU_UI").is_some() {
@@ -42,6 +41,7 @@ fn spawn_menu(mut commands: Commands, assets: Res<AssetServer>) {
     }
     let font_regular = assets.load("fonts/DejaVuSans.ttf");
     let font_bold = assets.load("fonts/DejaVuSans-Bold.ttf");
+    let font_cartoon = assets.load("fonts/TitanOne-Regular.ttf");
 
     commands
         .spawn((
@@ -75,30 +75,34 @@ fn spawn_menu(mut commands: Commands, assets: Res<AssetServer>) {
                 BackgroundColor(Color::srgba(0.035, 0.055, 0.09, 0.84)),
             ))
             .with_children(|card| {
+                // Cartoon sky-blue title badge with bold white letters.
                 card.spawn((
-                    Text::new("RustWorld"),
-                    TextFont {
-                        font: font_bold.clone().into(),
-                        font_size: FontSize::Px(76.0),
+                    Name::new("TitleBadge"),
+                    Node {
+                        padding: UiRect::axes(px(36.0), px(14.0)),
+                        margin: UiRect::bottom(px(8.0)),
+                        border: UiRect::all(px(4.0)),
+                        border_radius: BorderRadius::all(px(24.0)),
                         ..default()
                     },
-                    TextColor(TEXT_MAIN),
-                    TextShadow {
-                        offset: Vec2::new(0.0, 4.0),
-                        color: Color::srgba(0.0, 0.0, 0.0, 0.55),
-                    },
-                ));
-
-                card.spawn((
-                    Text::new("Летний город на Rust и Bevy 0.20"),
-                    TextFont {
-                        font: font_regular.clone().into(),
-                        font_size: FontSize::Px(22.0),
-                        ..default()
-                    },
-                    TextColor(TEXT_ACCENT),
-                    TextShadow::default(),
-                ));
+                    BackgroundColor(TITLE_SKY_BG),
+                    BorderColor::all(Color::WHITE),
+                ))
+                .with_children(|badge| {
+                    badge.spawn((
+                        Text::new("Folomkin Life"),
+                        TextFont {
+                            font: font_cartoon.into(),
+                            font_size: FontSize::Px(68.0),
+                            ..default()
+                        },
+                        TextColor(Color::WHITE),
+                        TextShadow {
+                            offset: Vec2::new(0.0, 5.0),
+                            color: Color::srgba(0.05, 0.28, 0.52, 0.88),
+                        },
+                    ));
+                });
 
                 card.spawn((
                     Text::new(

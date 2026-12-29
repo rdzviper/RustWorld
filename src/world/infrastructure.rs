@@ -14,12 +14,12 @@ use crate::world::terrain::add_kerb;
 const Y_ASPHALT: f32 = 0.02;
 const Y_COBBLE: f32 = 0.03;
 const Y_DIRT: f32 = 0.02;
-const Y_MARKING: f32 = 0.027;
+const Y_MARKING: f32 = 0.038;
 const Y_PLAZA_STONE: f32 = 0.065;
 const Y_PLAZA_CONCRETE: f32 = 0.065;
 const Y_PLAZA_PARK: f32 = 0.09;
 const Y_SIDEWALK_TOP: f32 = 0.14;
-const Y_PATH: f32 = 0.15;
+const Y_PATH: f32 = 0.155;
 
 #[inline]
 fn add_slab(b: &mut MeshBuilder, r: Rect, y: f32, color: Color) {
@@ -30,6 +30,42 @@ fn add_slab(b: &mut MeshBuilder, r: Rect, y: f32, color: Color) {
         Vec3::new(r.min.x, y, r.min.y),
         color,
     );
+}
+
+/// Emits 4 non-overlapping edge slabs forming `outer \ inner` at height `y` (zero Z-fighting).
+fn add_frame(b: &mut MeshBuilder, outer: Rect, inner: Rect, y: f32, color: Color) {
+    if inner.min.y > outer.min.y {
+        add_slab(
+            b,
+            Rect::from_corners(outer.min, vec2(outer.max.x, inner.min.y)),
+            y,
+            color,
+        );
+    }
+    if outer.max.y > inner.max.y {
+        add_slab(
+            b,
+            Rect::from_corners(vec2(outer.min.x, inner.max.y), outer.max),
+            y,
+            color,
+        );
+    }
+    if inner.min.x > outer.min.x {
+        add_slab(
+            b,
+            Rect::from_corners(vec2(outer.min.x, inner.min.y), vec2(inner.min.x, inner.max.y)),
+            y,
+            color,
+        );
+    }
+    if outer.max.x > inner.max.x {
+        add_slab(
+            b,
+            Rect::from_corners(vec2(inner.max.x, inner.min.y), vec2(outer.max.x, inner.max.y)),
+            y,
+            color,
+        );
+    }
 }
 
 pub fn spawn_infrastructure(
@@ -118,8 +154,35 @@ fn spawn_roads(
         match road.kind {
             RoadKind::Asphalt => add_asphalt_slab(&mut asphalt, r, Y_ASPHALT),
             RoadKind::Cobble => {
-                // Two-tone courses to suggest setts without a texture.
-                add_slab(&mut cobble, r, Y_COBBLE, COBBLE);
+                // Non-overlapping borders + two-tone courses (no coplanar Z-fighting).
+                let margin = 0.35;
+                if horiz {
+                    add_slab(
+                        &mut cobble,
+                        Rect::from_corners(r.min, vec2(r.max.x, r.min.y + margin)),
+                        Y_COBBLE,
+                        COBBLE,
+                    );
+                    add_slab(
+                        &mut cobble,
+                        Rect::from_corners(vec2(r.min.x, r.max.y - margin), r.max),
+                        Y_COBBLE,
+                        COBBLE,
+                    );
+                } else {
+                    add_slab(
+                        &mut cobble,
+                        Rect::from_corners(r.min, vec2(r.min.x + margin, r.max.y)),
+                        Y_COBBLE,
+                        COBBLE,
+                    );
+                    add_slab(
+                        &mut cobble,
+                        Rect::from_corners(vec2(r.max.x - margin, r.min.y), r.max),
+                        Y_COBBLE,
+                        COBBLE,
+                    );
+                }
                 let band = 1.6;
                 let mut s = if horiz { r.min.x } else { r.min.y };
                 let end = if horiz { r.max.x } else { r.max.y };
@@ -128,9 +191,9 @@ fn spawn_roads(
                     let s1 = (s + band).min(end);
                     let c = if i % 2 == 0 { COBBLE } else { hex(0x978c7e) };
                     let piece = if horiz {
-                        Rect::from_corners(vec2(s, r.min.y + 0.35), vec2(s1, r.max.y - 0.35))
+                        Rect::from_corners(vec2(s, r.min.y + margin), vec2(s1, r.max.y - margin))
                     } else {
-                        Rect::from_corners(vec2(r.min.x + 0.35, s), vec2(r.max.x - 0.35, s1))
+                        Rect::from_corners(vec2(r.min.x + margin, s), vec2(r.max.x - margin, s1))
                     };
                     add_slab(&mut cobble, piece, Y_COBBLE, c);
                     s = s1;
@@ -248,45 +311,30 @@ fn spawn_plazas(
                 rect: r,
                 kind: PlazaKind::Stone,
             } => {
-                // Darker stone border, warm field inside.
+                // Darker stone border, warm field inside + inlay band (all non-overlapping).
                 let border = 1.6;
-                add_slab(&mut stone, r, Y_PLAZA_STONE, PLAZA_STONE_ALT);
                 let inner =
                     Rect::from_corners(r.min + Vec2::splat(border), r.max - Vec2::splat(border));
                 if inner.width() > 0.5 && inner.height() > 0.5 {
-                    add_slab(&mut stone, inner, Y_PLAZA_STONE, PLAZA_STONE);
-                }
-                // A second, thinner inlay band just inside the border.
-                let b2 = 2.3;
-                let i0 = r.min + Vec2::splat(b2);
-                let i1 = r.max - Vec2::splat(b2);
-                if i1.x - i0.x > 4.0 && i1.y - i0.y > 4.0 {
+                    add_frame(&mut stone, r, inner, Y_PLAZA_STONE, PLAZA_STONE_ALT);
+                    let b2 = 2.3;
                     let w = 0.45;
-                    let band_c = hex(0xc2ae8c);
-                    add_slab(
-                        &mut stone,
-                        Rect::from_corners(i0, vec2(i1.x, i0.y + w)),
-                        Y_PLAZA_STONE,
-                        band_c,
+                    let band_outer =
+                        Rect::from_corners(r.min + Vec2::splat(b2), r.max - Vec2::splat(b2));
+                    let band_inner = Rect::from_corners(
+                        band_outer.min + Vec2::splat(w),
+                        band_outer.max - Vec2::splat(w),
                     );
-                    add_slab(
-                        &mut stone,
-                        Rect::from_corners(vec2(i0.x, i1.y - w), i1),
-                        Y_PLAZA_STONE,
-                        band_c,
-                    );
-                    add_slab(
-                        &mut stone,
-                        Rect::from_corners(vec2(i0.x, i0.y + w), vec2(i0.x + w, i1.y - w)),
-                        Y_PLAZA_STONE,
-                        band_c,
-                    );
-                    add_slab(
-                        &mut stone,
-                        Rect::from_corners(vec2(i1.x - w, i0.y + w), vec2(i1.x, i1.y - w)),
-                        Y_PLAZA_STONE,
-                        band_c,
-                    );
+                    if band_inner.width() > 2.0 && band_inner.height() > 2.0 {
+                        let band_c = hex(0xc2ae8c);
+                        add_frame(&mut stone, inner, band_outer, Y_PLAZA_STONE, PLAZA_STONE);
+                        add_frame(&mut stone, band_outer, band_inner, Y_PLAZA_STONE, band_c);
+                        add_slab(&mut stone, band_inner, Y_PLAZA_STONE, PLAZA_STONE);
+                    } else {
+                        add_slab(&mut stone, inner, Y_PLAZA_STONE, PLAZA_STONE);
+                    }
+                } else {
+                    add_slab(&mut stone, r, Y_PLAZA_STONE, PLAZA_STONE_ALT);
                 }
             }
             PlazaSpec::Rect {
@@ -326,14 +374,15 @@ fn spawn_plazas(
                 rect: r,
                 kind: PlazaKind::Park,
             } => {
-                // Small paved resting area inside a park.
-                add_slab(&mut park, r, Y_PLAZA_PARK, PARK_PAVING);
-                add_slab(
-                    &mut park,
-                    Rect::from_corners(r.min + Vec2::splat(0.6), r.max - Vec2::splat(0.6)),
-                    Y_PLAZA_PARK,
-                    PATH_PAVING,
-                );
+                // Small paved resting area inside a park (non-overlapping border + centre).
+                let inner =
+                    Rect::from_corners(r.min + Vec2::splat(0.6), r.max - Vec2::splat(0.6));
+                if inner.width() > 0.2 && inner.height() > 0.2 {
+                    add_frame(&mut park, r, inner, Y_PLAZA_PARK, PARK_PAVING);
+                    add_slab(&mut park, inner, Y_PLAZA_PARK, PATH_PAVING);
+                } else {
+                    add_slab(&mut park, r, Y_PLAZA_PARK, PARK_PAVING);
+                }
             }
             PlazaSpec::Disc {
                 center,
@@ -443,65 +492,51 @@ fn add_bridge(b: &mut MeshBuilder, spec: &BridgeSpec) {
     };
     let pave_col = if stone { BRIDGE_STONE } else { hex(0xc6c7c3) };
 
-    // Structural deck body (top face is hidden by paving laid slightly higher).
+    // Structural deck body (top face sits 2.5 cm below surface paving so it never Z-fights).
     b.add_box(
         Vec3::new(x, (deck_top - 0.85) * 0.5, zc),
         Vec3::new(w, deck_top + 0.85, len),
         deck_col,
     );
 
-    // Paving surface.
-    add_slab(
-        b,
-        Rect::from_corners(vec2(x0, z0), vec2(x1, z1)),
-        deck_top + 0.005,
-        pave_col,
-    );
+    let surface_y = deck_top + 0.025;
+    let deck_rect = Rect::from_corners(vec2(x0, z0), vec2(x1, z1));
 
-    // Roadway strip + markings for road bridges.
+    // Roadway strip + sidewalks (non-overlapping) for road bridges,
+    // or non-overlapping decorative median strips for pedestrian bridges.
     if spec.roadway > 0.0 {
         let rw = spec.roadway - 2.2;
         let rx0 = x - rw * 0.5;
         let rx1 = x + rw * 0.5;
-        add_slab(
-            b,
-            Rect::from_corners(vec2(rx0, z0 + 0.7), vec2(rx1, z1 - 0.7)),
-            deck_top + 0.012,
-            ASPHALT,
-        );
-        // Dashed line.
+        let road_rect = Rect::from_corners(vec2(rx0, z0 + 0.7), vec2(rx1, z1 - 0.7));
+        add_frame(b, deck_rect, road_rect, surface_y, pave_col);
+        add_slab(b, road_rect, surface_y, ASPHALT);
+        // Dashed line raised cleanly above the roadway.
         let mut z = z0 + 3.0;
         while z + 2.6 < z1 - 2.5 {
             add_slab(
                 b,
                 Rect::from_corners(vec2(x - 0.08, z), vec2(x + 0.08, z + 2.6)),
-                deck_top + 0.02,
+                surface_y + 0.02,
                 hex(0xd9d3bf),
             );
             z += 6.5;
         }
         // Curbs between sidewalk and roadway.
-        for cx in [rx0 - 0.14, rx1 + 0.02] {
+        for cx in [rx0 - 0.08, rx1 + 0.08] {
             b.add_box(
-                Vec3::new(cx, deck_top + 0.05, zc),
+                Vec3::new(cx, surface_y + 0.055, zc),
                 Vec3::new(0.12, 0.11, len - 1.2),
                 CURB,
             );
         }
     } else {
-        // Pedestrian bridge: decorative darker stone median.
-        add_slab(
-            b,
-            Rect::from_corners(vec2(x - 1.7, z0 + 1.4), vec2(x + 1.7, z1 - 1.4)),
-            deck_top + 0.012,
-            PLAZA_STONE_ALT,
-        );
-        add_slab(
-            b,
-            Rect::from_corners(vec2(x - 0.35, z0 + 2.0), vec2(x + 0.35, z1 - 2.0)),
-            deck_top + 0.012,
-            hex(0x8f8477),
-        );
+        // Pedestrian bridge: non-overlapping outer paving, darker stone median, and centre inlay.
+        let mid_rect = Rect::from_corners(vec2(x - 1.7, z0 + 1.4), vec2(x + 1.7, z1 - 1.4));
+        let center_rect = Rect::from_corners(vec2(x - 0.35, z0 + 2.0), vec2(x + 0.35, z1 - 2.0));
+        add_frame(b, deck_rect, mid_rect, surface_y, pave_col);
+        add_frame(b, mid_rect, center_rect, surface_y, PLAZA_STONE_ALT);
+        add_slab(b, center_rect, surface_y, hex(0x8f8477));
     }
 
     if stone {

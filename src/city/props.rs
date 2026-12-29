@@ -74,9 +74,10 @@ pub fn spawn_props(
             1 => &bench_wood_light,
             _ => &bench_wood_dark,
         };
+        let ground_y = bench_ground_y(bench.pos, &plan);
         let m = Mat4::from_rotation_translation(
             Quat::from_rotation_y(bench.yaw),
-            Vec3::new(bench.pos.x, 0.13, bench.pos.y),
+            Vec3::new(bench.pos.x, ground_y, bench.pos.y),
         );
         matte.append_transformed(proto, m);
     }
@@ -216,6 +217,63 @@ fn light_params(kind: LampKind) -> (f32, Color, f32) {
 // Lamps
 // ---------------------------------------------------------------------------
 
+fn lamp_base_y(kind: LampKind) -> f32 {
+    match kind {
+        LampKind::Bridge => 0.205,
+        LampKind::Boulevard | LampKind::Promenade | LampKind::Street | LampKind::Business => 0.14,
+        LampKind::Square => 0.065,
+        LampKind::Park | LampKind::Garden | LampKind::Suburb => 0.04,
+    }
+}
+
+fn dist_to_segment(p: Vec2, a: Vec2, b: Vec2) -> f32 {
+    let ab = b - a;
+    let len2 = ab.length_squared();
+    if len2 < 1e-6 {
+        return p.distance(a);
+    }
+    let t = ((p - a).dot(ab) / len2).clamp(0.0, 1.0);
+    p.distance(a + ab * t)
+}
+
+fn bench_ground_y(pos: Vec2, plan: &CityPlan) -> f32 {
+    for path in &plan.paths {
+        let half = path.width * 0.5 + 0.25;
+        for w in path.points.windows(2) {
+            if dist_to_segment(pos, w[0], w[1]) <= half {
+                return 0.155;
+            }
+        }
+    }
+    for s in &plan.sidewalks {
+        if s.contains(pos) {
+            return 0.14;
+        }
+    }
+    for plaza in &plan.plazas {
+        match *plaza {
+            PlazaSpec::Rect { rect, kind } if rect.contains(pos) => {
+                return match kind {
+                    PlazaKind::Park => 0.09,
+                    PlazaKind::Stone | PlazaKind::Concrete => 0.065,
+                };
+            }
+            PlazaSpec::Disc {
+                center,
+                radius,
+                kind,
+            } if pos.distance(center) <= radius => {
+                return match kind {
+                    PlazaKind::Park => 0.09,
+                    PlazaKind::Stone | PlazaKind::Concrete => 0.065,
+                };
+            }
+            _ => {}
+        }
+    }
+    0.02
+}
+
 /// Adds a lamp post at `spec.pos`; returns the world position of its light.
 fn add_lamp(
     matte: &mut MeshBuilder,
@@ -223,7 +281,7 @@ fn add_lamp(
     cool: &mut MeshBuilder,
     spec: &LampSpec,
 ) -> Vec3 {
-    let p = Vec3::new(spec.pos.x, 0.04, spec.pos.y);
+    let p = Vec3::new(spec.pos.x, lamp_base_y(spec.kind), spec.pos.y);
     let h = spec.kind.height();
     let pole = LAMP_POLE;
     let dark = hex(0x1b2320);
@@ -494,8 +552,8 @@ fn add_fountain(
     let floor_y = 0.20;
     let top_y = 0.82;
 
-    // Basin wall: outer face, top coping, inner face.
-    add_ring_wall(matte, c, r, floor_y, top_y, 40, false, stone_dark);
+    // Basin wall: outer face reaches down to y = 0 so the fountain never floats above plazas.
+    add_ring_wall(matte, c, r, 0.0, top_y, 40, false, stone_dark);
     matte.add_ring(
         Vec3::new(c.x, top_y, c.y),
         r - 0.48,
@@ -803,24 +861,25 @@ fn add_hedge(b: &mut MeshBuilder, h: &HedgeSpec) {
     let dir = d / len;
     let yaw = yaw_local_x(dir.x, dir.y);
     let mid = (h.a + h.b) * 0.5;
-    let y0 = 0.10;
+    let y0 = 0.0;
+    let total_h = h.height + 0.10;
     let c = h.color;
     b.add_box_rot(
-        Vec3::new(mid.x, y0 + h.height * 0.5, mid.y),
-        Vec3::new(len + h.width, h.height, h.width),
+        Vec3::new(mid.x, y0 + total_h * 0.5, mid.y),
+        Vec3::new(len + h.width, total_h, h.width),
         yaw,
         c,
     );
     // Slightly lighter top and darker foot for a clipped, sunlit look.
     b.add_box_rot(
-        Vec3::new(mid.x, y0 + h.height - 0.03, mid.y),
+        Vec3::new(mid.x, y0 + total_h - 0.03, mid.y),
         Vec3::new(len + h.width - 0.12, 0.1, h.width - 0.12),
         yaw,
         shade(c, 1.18),
     );
     b.add_box_rot(
-        Vec3::new(mid.x, y0 + 0.1, mid.y),
-        Vec3::new(len + h.width + 0.05, 0.2, h.width + 0.05),
+        Vec3::new(mid.x, y0 + 0.12, mid.y),
+        Vec3::new(len + h.width + 0.05, 0.24, h.width + 0.05),
         yaw,
         shade(c, 0.8),
     );
@@ -841,8 +900,8 @@ fn add_rotunda(b: &mut MeshBuilder, warm: &mut MeshBuilder, r: &RotundaSpec) {
     let base_y = 0.10;
     let floor_y = base_y + 0.36;
 
-    // Stepped circular plinth: two cylinders + ring step.
-    b.add_cylinder(Vec3::new(c.x, base_y, c.y), rad + 0.35, 0.2, 28, stone_dark);
+    // Stepped circular plinth grounded to y = 0 so it never floats.
+    b.add_cylinder(Vec3::new(c.x, 0.0, c.y), rad + 0.35, base_y + 0.2, 28, stone_dark);
     b.add_cylinder(
         Vec3::new(c.x, base_y + 0.2, c.y),
         rad + 0.1,
@@ -850,9 +909,9 @@ fn add_rotunda(b: &mut MeshBuilder, warm: &mut MeshBuilder, r: &RotundaSpec) {
         28,
         stone,
     );
-    // Floor.
+    // Floor raised cleanly above plinth top to avoid Z-fighting.
     b.add_disc(
-        Vec3::new(c.x, floor_y + 0.005, c.y),
+        Vec3::new(c.x, floor_y + 0.025, c.y),
         rad - 0.2,
         28,
         hex(0xcbb893),
@@ -1013,7 +1072,7 @@ fn add_flower_bed(b: &mut MeshBuilder, bed: &FlowerBedSpec, seed: usize) {
     let boxwood = hex(0x345f30);
     let boxwood_top = hex(0x4c7f42);
 
-    let y0 = 0.08;
+    let y0 = 0.0;
     let soil_y = 0.2;
     let rim_h = 0.36;
     let rim_w = 0.28;

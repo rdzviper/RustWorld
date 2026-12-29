@@ -5,7 +5,7 @@
 
 use bevy::prelude::*;
 
-pub const WINDOW_TITLE: &str = "RustWorld — Summer City";
+pub const WINDOW_TITLE: &str = "Folomkin Life";
 pub const WINDOW_WIDTH: u32 = 1600;
 pub const WINDOW_HEIGHT: u32 = 900;
 

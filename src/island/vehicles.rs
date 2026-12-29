@@ -183,7 +183,7 @@ fn spawn_parked_cars(
                         Name::new(format!("ParkedCar_{}", KINDS[kind])),
                         ParkedCar { paint },
                         WorldAssetRoot(assets.kinds[kind].scene.clone()),
-                        Transform::from_xyz(x, 0.04, z).with_rotation(Quat::from_rotation_y(yaw)),
+                        Transform::from_xyz(x, 0.02, z).with_rotation(Quat::from_rotation_y(yaw)),
                         Visibility::default(),
                         ChildOf(root.0),
                     ))

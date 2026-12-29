@@ -92,8 +92,8 @@ pub fn spawn_river(
             BRIDGE_STONE,
             None,
         );
-        // Darker shadow line under the lip.
-        let lip = river_bank_polyline(x0, x1, 4.0, side, 1.15);
+        // Darker shadow line under the lip (offset slightly outward to avoid Z-fighting).
+        let lip = river_bank_polyline(x0, x1, 4.0, side, 1.18);
         for i in 0..lip.len() - 1 {
             let a = lip[i];
             let b = lip[i + 1];
