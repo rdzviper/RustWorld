@@ -149,6 +149,7 @@ fn player_movement(
     time: Res<Time>,
     state: Res<State<GameState>>,
     shift: Option<Res<crate::folomkin::ShiftState>>,
+    mobile: Option<Res<crate::folomkin::mobile::MobileInput>>,
     colliders: Option<Res<crate::folomkin::collisions::WorldColliders>>,
     water: Option<Res<crate::island::water::WaterSim>>,
     mut player_q: Query<(&mut Transform, &mut PlayerMovement), With<Player>>,
@@ -182,14 +183,24 @@ fn player_movement(
         dir.x += 1.0;
     }
 
-    let running = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    let mut running = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    let mut speed_scale = 1.0f32;
+    if dir == Vec2::ZERO
+        && let Some(m) = mobile.as_deref()
+        && m.move_dir != Vec2::ZERO
+    {
+        dir = m.move_dir;
+        running = m.sprinting;
+        speed_scale = m.walk_scale.clamp(0.4, 1.0);
+    }
+
     let base_speed = match shift.as_deref() {
-        Some(s) => s.move_speed(running),
+        Some(s) => s.move_speed(running) * if running { 1.0 } else { speed_scale },
         None => {
             if running {
                 6.0
             } else {
-                2.5
+                2.5 * speed_scale
             }
         }
     };

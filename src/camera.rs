@@ -222,6 +222,7 @@ fn camera_input(
     motion: Res<AccumulatedMouseMotion>,
     scroll: Res<AccumulatedMouseScroll>,
     state: Res<State<GameState>>,
+    mobile: Option<Res<crate::folomkin::mobile::MobileInput>>,
     mut mode: ResMut<CameraMode>,
     mut rig: ResMut<CameraRig>,
     mut tp: ResMut<ThirdPersonRig>,
@@ -291,8 +292,11 @@ fn camera_input(
         CameraMode::ThirdPerson => {
             tp.manual_cooldown = (tp.manual_cooldown - dt).max(0.0);
 
-            // Вращение камеры вокруг курьера с зажатой ПКМ (или ЛКМ) — удобно и в браузере.
-            if buttons.pressed(MouseButton::Right) || buttons.pressed(MouseButton::Left) {
+            // Вращение камеры вокруг курьера с зажатой ПКМ (или ЛКМ на десктопе).
+            let allow_lmb = !mobile.as_deref().is_some_and(|m| m.suppress_mouse_camera());
+            if buttons.pressed(MouseButton::Right)
+                || (allow_lmb && buttons.pressed(MouseButton::Left))
+            {
                 let d = motion.delta;
                 if d != Vec2::ZERO {
                     tp.yaw -= d.x * 0.0045;
@@ -333,6 +337,7 @@ fn apply_camera(
     mode: Res<CameraMode>,
     rig: Res<CameraRig>,
     mut tp: ResMut<ThirdPersonRig>,
+    mobile: Option<Res<crate::folomkin::mobile::MobileInput>>,
     colliders: Option<Res<crate::folomkin::collisions::WorldColliders>>,
     player_q: Query<(&Transform, &PlayerMovement), (With<Player>, Without<Camera3d>)>,
     mut cam_q: Query<(&mut Transform, &mut Projection), (With<Camera3d>, Without<Player>)>,
@@ -369,11 +374,13 @@ fn apply_camera(
                         // Плавное автовыравнивание за спину при движении вперёд/вбок
                         // (не крутит камеру при шаге назад к камере и после ручного обзора).
                         let cam_fwd = Vec3::new(-tp.yaw.sin(), 0.0, -tp.yaw.cos());
+                        let is_mobile = mobile.as_deref().is_some_and(|m| m.is_mobile);
                         if movement.speed > 0.1
                             && tp.manual_cooldown <= 0.0
                             && fwd.dot(cam_fwd) > -0.35
                         {
-                            let align = 1.0 - (-2.8 * dt).exp();
+                            let rate = if is_mobile { 3.8 } else { 2.8 };
+                            let align = 1.0 - (-rate * dt).exp();
                             tp.yaw += angle_diff(tp.yaw, behind_yaw(facing_yaw)) * align;
                         }
                         let next = prev.lerp(player_pos, 1.0 - (-10.0 * dt).exp());
@@ -382,10 +389,18 @@ fn apply_camera(
                     }
                 };
 
-                // Вектор вправо и вперёд камеры в горизонтальной плоскости (кадрирование из-за правого плеча).
+                // Вектор вправо и вперёд камеры в горизонтальной плоскости (в портрете центрируем курьера).
                 let right = Vec3::new(tp.yaw.cos(), 0.0, -tp.yaw.sin());
                 let cam_fwd = Vec3::new(-tp.yaw.sin(), 0.0, -tp.yaw.cos());
-                let pivot = focus + Vec3::Y * tp.height + right * tp.shoulder_offset;
+                let shoulder = if mobile
+                    .as_deref()
+                    .is_some_and(|m| m.is_mobile && m.is_portrait)
+                {
+                    0.0
+                } else {
+                    tp.shoulder_offset
+                };
+                let pivot = focus + Vec3::Y * tp.height + right * shoulder;
 
                 let cp = tp.pitch.cos();
                 let dir_unit = Vec3::new(cp * tp.yaw.sin(), tp.pitch.sin(), cp * tp.yaw.cos());

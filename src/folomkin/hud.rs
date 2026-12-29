@@ -13,6 +13,7 @@ use super::dubrovka::{
     DIALOG_NODES, DubrovkaEnding, DubrovkaMission, DubrovkaPhase, FailReason, VICTORY_BONUS_RATING,
     VICTORY_BONUS_RUB,
 };
+use super::mobile::MobileInput;
 use super::orders::{ActiveOrder, OrderStage, OrderTier};
 use super::shop::{SHOP_ENTRANCE, SNACKS, buy_snack};
 use super::storage::DostavistaProfile;
@@ -29,6 +30,19 @@ pub enum PanelKind {
     GameOverModal,
     DubrovkaDialogModal,
     DubrovkaEndingModal,
+    MobileMenuBtn,
+    MobileActionBtn,
+}
+
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub enum AdaptiveLayout {
+    NavigatorWrap,
+    NavigatorCard,
+    StatusPanel,
+    DubrovkaBanner,
+    ToastWrap,
+    ModalCard,
+    ShopSnackBtn,
 }
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +67,7 @@ pub enum HudSlot {
     EndingTitle,
     EndingBody,
     EndingCredits,
+    MobileActionText,
 }
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
@@ -114,6 +129,7 @@ pub fn setup_gameplay_hud(mut commands: Commands, assets: Res<AssetServer>) {
         .spawn((
             Name::new("FolomkinNavigator"),
             PanelKind::GameplayHud,
+            AdaptiveLayout::NavigatorWrap,
             Visibility::Hidden,
             Node {
                 position_type: PositionType::Absolute,
@@ -126,6 +142,7 @@ pub fn setup_gameplay_hud(mut commands: Commands, assets: Res<AssetServer>) {
         ))
         .with_children(|wrap| {
             wrap.spawn((
+                AdaptiveLayout::NavigatorCard,
                 Node {
                     padding: UiRect::axes(px(22.0), px(10.0)),
                     flex_direction: FlexDirection::Column,
@@ -167,6 +184,7 @@ pub fn setup_gameplay_hud(mut commands: Commands, assets: Res<AssetServer>) {
         .spawn((
             Name::new("FolomkinStatusPanel"),
             PanelKind::GameplayHud,
+            AdaptiveLayout::StatusPanel,
             Visibility::Hidden,
             Node {
                 position_type: PositionType::Absolute,
@@ -314,6 +332,7 @@ pub fn setup_gameplay_hud(mut commands: Commands, assets: Res<AssetServer>) {
         .spawn((
             Name::new("FolomkinToast"),
             PanelKind::ToastBox,
+            AdaptiveLayout::ToastWrap,
             Visibility::Hidden,
             Node {
                 position_type: PositionType::Absolute,
@@ -367,8 +386,10 @@ pub fn setup_gameplay_hud(mut commands: Commands, assets: Res<AssetServer>) {
         ))
         .with_children(|root| {
             root.spawn((
+                AdaptiveLayout::ModalCard,
                 Node {
-                    width: px(560.0),
+                    width: percent(94.0),
+                    max_width: px(560.0),
                     padding: UiRect::axes(px(28.0), px(22.0)),
                     flex_direction: FlexDirection::Column,
                     row_gap: px(10.0),
@@ -416,6 +437,7 @@ pub fn setup_gameplay_hud(mut commands: Commands, assets: Res<AssetServer>) {
                     card.spawn((
                         Button,
                         SnackButton(idx),
+                        AdaptiveLayout::ShopSnackBtn,
                         Node {
                             padding: UiRect::axes(px(14.0), px(10.0)),
                             flex_direction: FlexDirection::Column,
@@ -502,8 +524,10 @@ pub fn setup_gameplay_hud(mut commands: Commands, assets: Res<AssetServer>) {
         ))
         .with_children(|root| {
             root.spawn((
+                AdaptiveLayout::ModalCard,
                 Node {
-                    width: px(560.0),
+                    width: percent(94.0),
+                    max_width: px(560.0),
                     padding: UiRect::axes(px(34.0), px(28.0)),
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
@@ -574,6 +598,7 @@ pub fn setup_gameplay_hud(mut commands: Commands, assets: Res<AssetServer>) {
         .spawn((
             Name::new("DubrovkaTriggerBanner"),
             PanelKind::DubrovkaBanner,
+            AdaptiveLayout::DubrovkaBanner,
             Button,
             Visibility::Hidden,
             Node {
@@ -632,8 +657,10 @@ pub fn setup_gameplay_hud(mut commands: Commands, assets: Res<AssetServer>) {
         ))
         .with_children(|root| {
             root.spawn((
+                AdaptiveLayout::ModalCard,
                 Node {
-                    width: px(700.0),
+                    width: percent(94.0),
+                    max_width: px(700.0),
                     padding: UiRect::axes(px(28.0), px(22.0)),
                     flex_direction: FlexDirection::Column,
                     row_gap: px(10.0),
@@ -844,8 +871,10 @@ pub fn setup_gameplay_hud(mut commands: Commands, assets: Res<AssetServer>) {
         ))
         .with_children(|root| {
             root.spawn((
+                AdaptiveLayout::ModalCard,
                 Node {
-                    width: px(660.0),
+                    width: percent(94.0),
+                    max_width: px(660.0),
                     padding: UiRect::axes(px(32.0), px(24.0)),
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
@@ -918,7 +947,7 @@ pub fn setup_gameplay_hud(mut commands: Commands, assets: Res<AssetServer>) {
                     b.spawn((
                         Text::new("Начать новую смену (Enter)"),
                         TextFont {
-                            font: font_bold.into(),
+                            font: font_bold.clone().into(),
                             font_size: FontSize::Px(18.0),
                             ..default()
                         },
@@ -927,6 +956,94 @@ pub fn setup_gameplay_hud(mut commands: Commands, assets: Res<AssetServer>) {
                 });
             });
         });
+
+    // ---- 9. Мобильные кнопки: [≡] Меню и контекстное действие [E] -----------
+    commands
+        .spawn((
+            Name::new("MobileMenuButton"),
+            PanelKind::MobileMenuBtn,
+            Button,
+            Visibility::Hidden,
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(10.0),
+                top: px(10.0),
+                width: px(46.0),
+                height: px(36.0),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                border: UiRect::all(px(1.5)),
+                border_radius: BorderRadius::all(px(12.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.05, 0.08, 0.14, 0.84)),
+            BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.35)),
+        ))
+        .observe(on_mobile_menu_click)
+        .with_children(|b| {
+            b.spawn((
+                Text::new("≡"),
+                TextFont {
+                    font: font_bold.clone().into(),
+                    font_size: FontSize::Px(24.0),
+                    ..default()
+                },
+                TextColor(TEXT_MAIN),
+            ));
+        });
+
+    commands
+        .spawn((
+            Name::new("MobileActionButton"),
+            PanelKind::MobileActionBtn,
+            Button,
+            Visibility::Hidden,
+            Node {
+                position_type: PositionType::Absolute,
+                right: px(16.0),
+                bottom: px(24.0),
+                min_width: px(132.0),
+                height: px(56.0),
+                padding: UiRect::axes(px(20.0), px(10.0)),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                border: UiRect::all(px(2.5)),
+                border_radius: BorderRadius::all(px(18.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.11, 0.56, 0.24, 0.94)),
+            BorderColor::all(Color::WHITE),
+        ))
+        .observe(on_mobile_action_click)
+        .with_children(|b| {
+            b.spawn((
+                HudSlot::MobileActionText,
+                Text::new("Действие"),
+                TextFont {
+                    font: font_bold.into(),
+                    font_size: FontSize::Px(17.0),
+                    ..default()
+                },
+                TextColor(Color::WHITE),
+            ));
+        });
+}
+
+fn on_mobile_menu_click(
+    _activate: On<Activate>,
+    mut shift: ResMut<ShiftState>,
+    mut next: ResMut<NextState<GameState>>,
+) {
+    if shift.modal == ActiveModal::Shop {
+        shift.modal = ActiveModal::None;
+        shift.esc_cooldown = 2;
+    } else if shift.modal == ActiveModal::None {
+        next.set(GameState::Menu);
+    }
+}
+
+fn on_mobile_action_click(_activate: On<Activate>, mut mobile: ResMut<MobileInput>) {
+    mobile.action_pressed = true;
 }
 
 fn on_buy_snack_click(
@@ -1029,18 +1146,46 @@ pub fn update_gameplay_hud(
     profile: Res<DostavistaProfile>,
     orders: Res<ActiveOrder>,
     dubrovka: Res<DubrovkaMission>,
+    mobile: Res<MobileInput>,
     player_q: Query<&Transform, With<Player>>,
     cam_q: Query<&Transform, (With<Camera3d>, Without<Player>)>,
     mut panels_q: Query<(&PanelKind, &mut Visibility)>,
     mut choice_btns_q: Query<
         (&DialogChoiceBtn, &mut Node, &mut Visibility),
-        (Without<PanelKind>, Without<BarFill>),
+        (
+            Without<PanelKind>,
+            Without<BarFill>,
+            Without<AdaptiveLayout>,
+            Without<HudSlot>,
+        ),
     >,
-    mut slots_q: Query<(&HudSlot, &mut Text, &mut TextColor)>,
-    mut bar_q: Query<(&BarFill, &mut Node, &mut BackgroundColor)>,
+    mut layout_q: Query<
+        (&AdaptiveLayout, &mut Node),
+        (Without<DialogChoiceBtn>, Without<BarFill>, Without<HudSlot>),
+    >,
+    mut slots_q: Query<
+        (&HudSlot, &mut Text, &mut TextColor, &mut TextFont, &mut Node),
+        (
+            Without<DialogChoiceBtn>,
+            Without<BarFill>,
+            Without<AdaptiveLayout>,
+        ),
+    >,
+    mut bar_q: Query<
+        (&BarFill, &mut Node, &mut BackgroundColor),
+        (
+            Without<DialogChoiceBtn>,
+            Without<AdaptiveLayout>,
+            Without<HudSlot>,
+        ),
+    >,
 ) {
     let playing = *state.get() == GameState::Playing;
     let show_hud = playing && !prefs.hidden && !shift.is_terminal();
+    let is_mob = mobile.is_mobile;
+    let is_port = mobile.is_portrait;
+    let short_land = is_mob && !is_port;
+    let has_action = shift.near_shop || shift.near_order || dubrovka.near_pavilion.is_some();
 
     for (kind, mut vis) in &mut panels_q {
         let want = match kind {
@@ -1054,9 +1199,7 @@ pub fn update_gameplay_hud(
                     && dubrovka.phase == DubrovkaPhase::Available
             }
             PanelKind::PromptBox => {
-                show_hud
-                    && shift.modal == ActiveModal::None
-                    && (shift.near_shop || shift.near_order || dubrovka.near_pavilion.is_some())
+                show_hud && !is_mob && shift.modal == ActiveModal::None && has_action
             }
             PanelKind::ToastBox => {
                 playing
@@ -1073,6 +1216,12 @@ pub fn update_gameplay_hud(
             PanelKind::DubrovkaEndingModal => {
                 playing && shift.modal == ActiveModal::DubrovkaEnding
             }
+            PanelKind::MobileMenuBtn => {
+                show_hud && is_mob && shift.modal == ActiveModal::None
+            }
+            PanelKind::MobileActionBtn => {
+                show_hud && is_mob && shift.modal == ActiveModal::None && has_action
+            }
         };
         let v = if want {
             Visibility::Visible
@@ -1088,6 +1237,111 @@ pub fn update_gameplay_hud(
         return;
     }
 
+    // Адаптивное размещение контейнеров HUD и модалок (десктоп / портрет / ландшафт).
+    for (kind, mut node) in &mut layout_q {
+        match kind {
+            AdaptiveLayout::NavigatorWrap => {
+                if is_mob && is_port {
+                    node.top = px(94.0);
+                    node.left = percent(2.5);
+                    node.width = percent(95.0);
+                } else if short_land {
+                    node.top = px(8.0);
+                    node.left = percent(20.0);
+                    node.width = percent(50.0);
+                } else {
+                    node.top = px(16.0);
+                    node.left = percent(25.0);
+                    node.width = percent(50.0);
+                }
+            }
+            AdaptiveLayout::NavigatorCard => {
+                if is_mob {
+                    node.padding = UiRect::axes(px(12.0), px(6.0));
+                    node.row_gap = px(2.0);
+                } else {
+                    node.padding = UiRect::axes(px(22.0), px(10.0));
+                    node.row_gap = px(4.0);
+                }
+            }
+            AdaptiveLayout::StatusPanel => {
+                if is_mob && is_port {
+                    node.left = percent(2.5);
+                    node.right = Val::Auto;
+                    node.top = px(52.0);
+                    node.width = percent(95.0);
+                    node.padding = UiRect::axes(px(12.0), px(6.0));
+                    node.row_gap = px(3.0);
+                } else if short_land {
+                    node.left = Val::Auto;
+                    node.right = px(10.0);
+                    node.top = px(8.0);
+                    node.width = px(220.0);
+                    node.padding = UiRect::axes(px(10.0), px(6.0));
+                    node.row_gap = px(3.0);
+                } else {
+                    node.left = Val::Auto;
+                    node.right = px(22.0);
+                    node.top = px(60.0);
+                    node.width = px(265.0);
+                    node.padding = UiRect::axes(px(16.0), px(12.0));
+                    node.row_gap = px(5.0);
+                }
+            }
+            AdaptiveLayout::DubrovkaBanner => {
+                if is_mob && is_port {
+                    node.left = px(10.0);
+                    node.top = px(146.0);
+                    node.padding = UiRect::axes(px(12.0), px(7.0));
+                } else if short_land {
+                    node.left = px(10.0);
+                    node.top = px(82.0);
+                    node.padding = UiRect::axes(px(10.0), px(6.0));
+                } else {
+                    node.left = px(22.0);
+                    node.top = px(152.0);
+                    node.padding = UiRect::axes(px(16.0), px(10.0));
+                }
+            }
+            AdaptiveLayout::ToastWrap => {
+                if is_mob && is_port {
+                    node.bottom = px(92.0);
+                    node.left = percent(4.0);
+                    node.width = percent(92.0);
+                } else if short_land {
+                    node.bottom = px(14.0);
+                    node.left = percent(14.0);
+                    node.width = percent(58.0);
+                } else {
+                    node.bottom = px(88.0);
+                    node.left = percent(15.0);
+                    node.width = percent(70.0);
+                }
+            }
+            AdaptiveLayout::ModalCard => {
+                if short_land {
+                    node.padding = UiRect::axes(px(14.0), px(8.0));
+                    node.row_gap = px(4.0);
+                } else if is_mob {
+                    node.padding = UiRect::axes(px(16.0), px(14.0));
+                    node.row_gap = px(7.0);
+                } else {
+                    node.padding = UiRect::axes(px(28.0), px(22.0));
+                    node.row_gap = px(10.0);
+                }
+            }
+            AdaptiveLayout::ShopSnackBtn => {
+                if short_land {
+                    node.padding = UiRect::axes(px(10.0), px(5.0));
+                } else if is_mob {
+                    node.padding = UiRect::axes(px(12.0), px(8.0));
+                } else {
+                    node.padding = UiRect::axes(px(14.0), px(10.0));
+                }
+            }
+        }
+    }
+
     let active_dialog_node = match dubrovka.phase {
         DubrovkaPhase::Dialog(idx) => DIALOG_NODES.get(idx),
         _ => None,
@@ -1098,6 +1352,13 @@ pub fn update_gameplay_hud(
         if node.display != want_display {
             node.display = want_display;
         }
+        node.padding = if short_land {
+            UiRect::axes(px(10.0), px(5.0))
+        } else if is_mob {
+            UiRect::axes(px(12.0), px(8.0))
+        } else {
+            UiRect::axes(px(14.0), px(10.0))
+        };
         let want_vis = if show {
             Visibility::Visible
         } else {
@@ -1167,61 +1428,83 @@ pub fn update_gameplay_hud(
         }
     }
 
-    for (slot, mut text, mut color) in &mut slots_q {
+    for (slot, mut text, mut color, mut font, mut node) in &mut slots_q {
         match slot {
-            HudSlot::OrderLine => match dubrovka.phase {
-                DubrovkaPhase::GoToMall => {
-                    let delta = dubrovka.mall_pos - player_xz;
-                    let dist = delta.length().round() as i32;
-                    let arrow = compass_arrow(cam_fwd, cam_right, delta);
-                    text.0 = format!("{arrow} ★ ФИНАЛ: ТЦ «Дубровка» ({dist} м) — возврат без камер");
-                    color.0 = Color::srgb(1.0, 0.62, 0.95);
-                }
-                DubrovkaPhase::FindPavilion => {
-                    if let Some((pos, label, rem)) = dubrovka.nearest_unchecked_pavilion(player_xz)
-                    {
-                        let delta = pos - player_xz;
+            HudSlot::OrderLine => {
+                font.font_size = FontSize::Px(if is_mob { 12.5 } else { 17.0 });
+                match dubrovka.phase {
+                    DubrovkaPhase::GoToMall => {
+                        let delta = dubrovka.mall_pos - player_xz;
                         let dist = delta.length().round() as i32;
                         let arrow = compass_arrow(cam_fwd, cam_right, delta);
-                        text.0 = format!(
-                            "{arrow} ★ ТЦ «Дубровка»: проверь {label} ({dist} м · осталось {rem})"
-                        );
-                    } else {
-                        text.0 = "★ ТЦ «Дубровка»: ищи нужный павильон".to_string();
-                    }
-                    color.0 = CYAN;
-                }
-                _ => {
-                    if let Some(o) = &orders.current {
-                        let delta = o.target_pos() - player_xz;
-                        let dist = delta.length().round() as i32;
-                        let arrow = compass_arrow(cam_fwd, cam_right, delta);
-                        let action = match o.stage {
-                            OrderStage::Pickup => "Забрать",
-                            OrderStage::Deliver => "Доставить",
+                        text.0 = if is_mob {
+                            format!("{arrow} ★ ФИНАЛ: ТЦ «Дубровка» ({dist} м)")
+                        } else {
+                            format!("{arrow} ★ ФИНАЛ: ТЦ «Дубровка» ({dist} м) — возврат без камер")
                         };
-                        text.0 = format!(
-                            "{arrow} {}: {action} ({}, {dist} м) · {} ₽ · {}",
-                            o.tier.label(),
-                            o.target_zone(),
-                            o.reward_rub,
-                            fmt_timer(o.time_left)
-                        );
-                        color.0 = match (o.stage, o.tier) {
-                            (_, _) if o.time_left < 12.0 => RED,
-                            (OrderStage::Deliver, _) => GREEN,
-                            (OrderStage::Pickup, OrderTier::Fat) => Color::srgb(1.0, 0.68, 0.16),
-                            _ => GOLD,
-                        };
-                    } else {
-                        text.0 = "Ждём новый жирный заказик…".to_string();
-                        color.0 = TEXT_SOFT;
+                        color.0 = Color::srgb(1.0, 0.62, 0.95);
+                    }
+                    DubrovkaPhase::FindPavilion => {
+                        if let Some((pos, label, rem)) =
+                            dubrovka.nearest_unchecked_pavilion(player_xz)
+                        {
+                            let delta = pos - player_xz;
+                            let dist = delta.length().round() as i32;
+                            let arrow = compass_arrow(cam_fwd, cam_right, delta);
+                            text.0 = format!("{arrow} ★ {label} ({dist} м · осталось {rem})");
+                        } else {
+                            text.0 = "★ ТЦ «Дубровка»: ищи нужный павильон".to_string();
+                        }
+                        color.0 = CYAN;
+                    }
+                    _ => {
+                        if let Some(o) = &orders.current {
+                            let delta = o.target_pos() - player_xz;
+                            let dist = delta.length().round() as i32;
+                            let arrow = compass_arrow(cam_fwd, cam_right, delta);
+                            let action = match o.stage {
+                                OrderStage::Pickup => "Забрать",
+                                OrderStage::Deliver => "Доставить",
+                            };
+                            text.0 = if is_mob {
+                                format!(
+                                    "{arrow} {action}: {} ({dist} м) · {} ₽ · {}",
+                                    o.target_zone(),
+                                    o.reward_rub,
+                                    fmt_timer(o.time_left)
+                                )
+                            } else {
+                                format!(
+                                    "{arrow} {}: {action} ({}, {dist} м) · {} ₽ · {}",
+                                    o.tier.label(),
+                                    o.target_zone(),
+                                    o.reward_rub,
+                                    fmt_timer(o.time_left)
+                                )
+                            };
+                            color.0 = match (o.stage, o.tier) {
+                                (_, _) if o.time_left < 12.0 => RED,
+                                (OrderStage::Deliver, _) => GREEN,
+                                (OrderStage::Pickup, OrderTier::Fat) => {
+                                    Color::srgb(1.0, 0.68, 0.16)
+                                }
+                                _ => GOLD,
+                            };
+                        } else {
+                            text.0 = "Ждём новый жирный заказик…".to_string();
+                            color.0 = TEXT_SOFT;
+                        }
                     }
                 }
-            },
+            }
             HudSlot::ShopLine => {
+                font.font_size = FontSize::Px(if is_mob { 11.5 } else { 14.0 });
                 if shift.satiety < 25.0 {
-                    text.0 = format!("{shop_arrow} СРОЧНО В ПЯТЁРОЧКУ ЗА ВКУСНЯШКАМИ: {shop_dist} м");
+                    text.0 = if is_mob {
+                        format!("{shop_arrow} В ПЯТЁРОЧКУ: {shop_dist} м!")
+                    } else {
+                        format!("{shop_arrow} СРОЧНО В ПЯТЁРОЧКУ ЗА ВКУСНЯШКАМИ: {shop_dist} м")
+                    };
                     color.0 = RED;
                 } else {
                     text.0 = format!("{shop_arrow} Пятёрочка: {shop_dist} м");
@@ -1229,23 +1512,52 @@ pub fn update_gameplay_hud(
                 }
             }
             HudSlot::Rating => {
-                text.0 = format!(
-                    "Достависта: {} (+{} за смену)",
-                    profile.total_rating, shift.shift_rating
-                );
+                if is_mob {
+                    font.font_size = FontSize::Px(if short_land { 12.0 } else { 13.0 });
+                    text.0 = format!(
+                        "★ {} (+{})  •  {} ₽  •  Сыт. {:.0}%",
+                        profile.total_rating, shift.shift_rating, shift.money, shift.satiety
+                    );
+                    color.0 = if shift.satiety < 25.0 { sat_color } else { TEXT_MAIN };
+                } else {
+                    font.font_size = FontSize::Px(17.0);
+                    text.0 = format!(
+                        "Достависта: {} (+{} за смену)",
+                        profile.total_rating, shift.shift_rating
+                    );
+                    color.0 = CYAN;
+                }
             }
             HudSlot::Rank => {
-                text.0 = format!("Ранг: {} · заказов: {}", profile.rank(), shift.shift_delivered);
+                node.display = if is_mob { Display::None } else { Display::Flex };
+                if !is_mob {
+                    text.0 = format!(
+                        "Ранг: {} · заказов: {}",
+                        profile.rank(),
+                        shift.shift_delivered
+                    );
+                }
             }
             HudSlot::Money => {
-                text.0 = format!("Баланс: {} ₽", shift.money);
+                node.display = if is_mob { Display::None } else { Display::Flex };
+                if !is_mob {
+                    text.0 = format!("Баланс: {} ₽", shift.money);
+                }
             }
             HudSlot::SatietyText => {
-                text.0 = format!("Сытость: {:.0}%", shift.satiety);
-                color.0 = sat_color;
+                node.display = if is_mob { Display::None } else { Display::Flex };
+                if !is_mob {
+                    text.0 = format!("Сытость: {:.0}%", shift.satiety);
+                    color.0 = sat_color;
+                }
             }
             HudSlot::BuffText => {
-                text.0 = format!("Цикорий: {:.0} с (бег +15%, голод ×0.5)", shift.chicory_timer);
+                font.font_size = FontSize::Px(if is_mob { 11.5 } else { 13.0 });
+                text.0 = if is_mob {
+                    format!("Цикорий: {:.0} с", shift.chicory_timer)
+                } else {
+                    format!("Цикорий: {:.0} с (бег +15%, голод ×0.5)", shift.chicory_timer)
+                };
             }
             HudSlot::PromptText => {
                 if let Some(pav_idx) = dubrovka.near_pavilion
@@ -1261,16 +1573,43 @@ pub fn update_gameplay_hud(
                     };
                 }
             }
+            HudSlot::MobileActionText => {
+                if let Some(pav_idx) = dubrovka.near_pavilion
+                    && let Some(pav) = dubrovka.pavilions.get(pav_idx)
+                {
+                    text.0 = format!("Зайти: {}", pav.label);
+                } else if shift.near_shop {
+                    text.0 = "5  Пятёрочка".to_string();
+                } else if let Some(o) = &orders.current {
+                    text.0 = match o.stage {
+                        OrderStage::Pickup => "Взять заказ".to_string(),
+                        OrderStage::Deliver => "Сдать заказ".to_string(),
+                    };
+                }
+            }
             HudSlot::ToastText => {
+                font.font_size = FontSize::Px(if is_mob { 12.5 } else { 15.0 });
                 text.0 = shift.toast_text.clone();
             }
             HudSlot::ShopBalance => {
-                text.0 = format!(
-                    "Баланс: {} ₽  •  Сытость: {:.0}%  (клавиши 1–4 или клик)",
-                    shift.money, shift.satiety
-                );
+                font.font_size = FontSize::Px(if is_mob { 13.0 } else { 15.0 });
+                text.0 = if is_mob {
+                    format!("Баланс: {} ₽  •  Сытость: {:.0}%", shift.money, shift.satiety)
+                } else {
+                    format!(
+                        "Баланс: {} ₽  •  Сытость: {:.0}%  (клавиши 1–4 или клик)",
+                        shift.money, shift.satiety
+                    )
+                };
             }
             HudSlot::GameOverStats => {
+                font.font_size = FontSize::Px(if short_land {
+                    12.0
+                } else if is_mob {
+                    13.5
+                } else {
+                    16.0
+                });
                 if shift.modal == ActiveModal::GameOver {
                     let mut hist = String::new();
                     for (i, rec) in profile.history.iter().take(3).enumerate() {
@@ -1298,18 +1637,37 @@ pub fn update_gameplay_hud(
                 }
             }
             HudSlot::DialogSpeaker => {
+                font.font_size = FontSize::Px(if short_land {
+                    14.0
+                } else if is_mob {
+                    15.5
+                } else {
+                    19.0
+                });
                 if let Some(node) = active_dialog_node {
                     text.0 = node.speaker.to_string();
                 }
             }
             HudSlot::DialogBody => {
+                font.font_size = FontSize::Px(if short_land {
+                    11.5
+                } else if is_mob {
+                    13.0
+                } else {
+                    15.0
+                });
                 if let Some(node) = active_dialog_node {
                     text.0 = node.text.to_string();
                 }
             }
             HudSlot::DialogReaction => {
+                font.font_size = FontSize::Px(if is_mob { 11.5 } else { 13.0 });
                 if dubrovka.last_reaction.is_empty() {
-                    text.0 = "Клавиши 1–4 или клик мышью по реплике".to_string();
+                    text.0 = if is_mob {
+                        "Выбери реплику касанием".to_string()
+                    } else {
+                        "Клавиши 1–4 или клик мышью по реплике".to_string()
+                    };
                     color.0 = TEXT_SOFT;
                 } else {
                     text.0 = dubrovka.last_reaction.clone();
@@ -1317,21 +1675,41 @@ pub fn update_gameplay_hud(
                 }
             }
             HudSlot::DialogPolitenessText => {
+                font.font_size = FontSize::Px(if is_mob { 11.5 } else { 13.0 });
                 text.0 = format!("Вежливость: {}%", dubrovka.politeness);
                 color.0 = polite_color;
             }
             HudSlot::DialogAngerText => {
+                font.font_size = FontSize::Px(if is_mob { 11.5 } else { 13.0 });
                 text.0 = format!("Гнев Рафика: {}%", dubrovka.rafik_anger);
                 color.0 = anger_color;
             }
             HudSlot::DialogChoiceText(idx) => {
+                font.font_size = FontSize::Px(if short_land {
+                    11.0
+                } else if is_mob {
+                    12.5
+                } else {
+                    14.0
+                });
                 if let Some(node) = active_dialog_node
                     && let Some(choice) = node.choices.get(*idx)
                 {
-                    text.0 = format!("[{}] {}", idx + 1, choice.label);
+                    text.0 = if is_mob {
+                        choice.label.to_string()
+                    } else {
+                        format!("[{}] {}", idx + 1, choice.label)
+                    };
                 }
             }
             HudSlot::EndingTitle => {
+                font.font_size = FontSize::Px(if short_land {
+                    17.0
+                } else if is_mob {
+                    20.0
+                } else {
+                    28.0
+                });
                 if let DubrovkaPhase::Ending(ending) = dubrovka.phase {
                     match ending {
                         DubrovkaEnding::Victory => {
@@ -1354,6 +1732,13 @@ pub fn update_gameplay_hud(
                 }
             }
             HudSlot::EndingBody => {
+                font.font_size = FontSize::Px(if short_land {
+                    11.0
+                } else if is_mob {
+                    12.5
+                } else {
+                    14.5
+                });
                 if let DubrovkaPhase::Ending(ending) = dubrovka.phase {
                     let story = match ending {
                         DubrovkaEnding::Victory => format!(
@@ -1400,7 +1785,9 @@ pub fn update_gameplay_hud(
                     );
                 }
             }
-            HudSlot::EndingCredits => {}
+            HudSlot::EndingCredits => {
+                font.font_size = FontSize::Px(if is_mob { 10.5 } else { 12.5 });
+            }
         }
     }
 }

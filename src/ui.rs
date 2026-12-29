@@ -16,16 +16,25 @@ use crate::state::GameState;
 struct HudRoot;
 
 #[derive(Component)]
-struct ClockText;
+pub struct ClockPanel;
 
 #[derive(Component)]
-struct PhaseText;
+pub struct HintsPanel;
 
 #[derive(Component)]
-struct SpeedText;
+pub struct FpsPanel;
 
 #[derive(Component)]
-struct FpsText;
+pub struct ClockText;
+
+#[derive(Component)]
+pub struct PhaseText;
+
+#[derive(Component)]
+pub struct SpeedText;
+
+#[derive(Component)]
+pub struct FpsText;
 
 /// User preference: the `H` key toggles it, `--hide-hud` sets it at startup.
 /// Actual visibility is derived from this preference and the current state.
@@ -82,6 +91,7 @@ fn setup_hud(mut commands: Commands, assets: Res<AssetServer>) {
     commands
         .spawn((
             Name::new("ClockPanel"),
+            ClockPanel,
             HudRoot,
             vis,
             Node {
@@ -135,6 +145,7 @@ fn setup_hud(mut commands: Commands, assets: Res<AssetServer>) {
     // ---- Bottom-left: control hints --------------------------------------------
     commands.spawn((
         Name::new("HintsPanel"),
+        HintsPanel,
         HudRoot,
         vis,
         Node {
@@ -162,6 +173,7 @@ fn setup_hud(mut commands: Commands, assets: Res<AssetServer>) {
     // ---- Top-right: FPS -----------------------------------------------------------
     commands.spawn((
         Name::new("FpsPanel"),
+        FpsPanel,
         HudRoot,
         vis,
         Node {

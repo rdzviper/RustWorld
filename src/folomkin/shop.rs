@@ -7,6 +7,7 @@ use crate::island::{CITY_SCALE, CITY_X, CITY_Z};
 use crate::player::Player;
 use crate::state::GameState;
 
+use super::mobile::MobileInput;
 use super::storage::{DostavistaProfile, save_profile};
 use super::{ActiveModal, ShiftState};
 
@@ -264,6 +265,7 @@ pub fn update_shop_interaction(
     state: Res<State<GameState>>,
     mut shift: ResMut<ShiftState>,
     mut profile: ResMut<DostavistaProfile>,
+    mut mobile: ResMut<MobileInput>,
     player_q: Query<&Transform, With<Player>>,
 ) {
     if *state.get() != GameState::Playing || shift.is_terminal() {
@@ -299,7 +301,9 @@ pub fn update_shop_interaction(
                 buy_snack(&mut shift, &mut profile, idx);
             }
         }
-    } else if shift.modal == ActiveModal::None && shift.near_shop && keys.just_pressed(KeyCode::KeyE)
+    } else if shift.modal == ActiveModal::None
+        && shift.near_shop
+        && (keys.just_pressed(KeyCode::KeyE) || mobile.consume_action())
     {
         shift.modal = ActiveModal::Shop;
     }

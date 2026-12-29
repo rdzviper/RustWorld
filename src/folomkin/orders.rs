@@ -10,6 +10,7 @@ use crate::state::GameState;
 use crate::util::rng::Rng;
 
 use super::dubrovka::DubrovkaMission;
+use super::mobile::MobileInput;
 use super::storage::{DostavistaProfile, save_profile};
 use super::{ActiveModal, ShiftState};
 
@@ -267,6 +268,7 @@ pub fn update_orders(
     mut profile: ResMut<DostavistaProfile>,
     mut orders: ResMut<ActiveOrder>,
     dubrovka: Res<DubrovkaMission>,
+    mut mobile: ResMut<MobileInput>,
     beacon_mats: Res<OrderBeaconMaterials>,
     player_q: Query<&Transform, With<Player>>,
     mut beam_q: Query<
@@ -347,7 +349,9 @@ pub fn update_orders(
             let target = order.target_pos();
             let dist = player_xz.distance(target);
             shift.near_order = dist <= 5.2;
-            let triggered = dist <= 3.3 || (shift.near_order && keys.just_pressed(KeyCode::KeyE));
+            let triggered = dist <= 3.3
+                || (shift.near_order
+                    && (keys.just_pressed(KeyCode::KeyE) || mobile.consume_action()));
             if triggered {
                 match order.stage {
                     OrderStage::Pickup => {

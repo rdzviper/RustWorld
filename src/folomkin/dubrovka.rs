@@ -12,6 +12,7 @@ use crate::player::Player;
 use crate::state::GameState;
 use crate::util::rng::Rng;
 
+use super::mobile::MobileInput;
 use super::storage::{DostavistaProfile, save_profile};
 use super::{ActiveModal, ShiftState};
 
@@ -561,6 +562,7 @@ pub fn update_dubrovka(
     mut shift: ResMut<ShiftState>,
     mut profile: ResMut<DostavistaProfile>,
     mut mission: ResMut<DubrovkaMission>,
+    mut mobile: ResMut<MobileInput>,
     player_q: Query<&Transform, With<Player>>,
     mut mall_beacon_q: Query<&mut Visibility, With<DubrovkaMallBeacon>>,
     mut pav_q: Query<
@@ -627,7 +629,10 @@ pub fn update_dubrovka(
                     if d <= 5.0 {
                         near = Some(i);
                     }
-                    if d <= 3.1 || (d <= 5.0 && keys.just_pressed(KeyCode::KeyE)) {
+                    if d <= 3.1
+                        || (d <= 5.0
+                            && (keys.just_pressed(KeyCode::KeyE) || mobile.consume_action()))
+                    {
                         hit = Some(i);
                         break;
                     }

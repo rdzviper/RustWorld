@@ -19,7 +19,8 @@ impl Plugin for MenuPlugin {
         app.add_systems(OnEnter(GameState::Menu), spawn_menu)
             .add_systems(
                 Update,
-                (menu_hotkeys, style_start_button).run_if(in_state(GameState::Menu)),
+                (menu_hotkeys, style_start_button, adapt_menu_for_mobile)
+                    .run_if(in_state(GameState::Menu)),
             );
     }
 }
@@ -27,6 +28,18 @@ impl Plugin for MenuPlugin {
 /// Marker for the start button so its hover/pressed colours can be styled.
 #[derive(Component)]
 struct StartButton;
+
+#[derive(Component)]
+struct MenuCard;
+
+#[derive(Component)]
+struct MenuTitleBadge;
+
+#[derive(Component)]
+struct MenuTitleText;
+
+#[derive(Component)]
+struct MenuDesktopHint;
 
 const BUTTON_IDLE: Color = Color::srgb(0.98, 0.80, 0.42);
 const BUTTON_HOVER: Color = Color::srgb(1.0, 0.89, 0.60);
@@ -63,8 +76,10 @@ fn spawn_menu(mut commands: Commands, assets: Res<AssetServer>) {
             // ---- Central card ---------------------------------------------------
             root.spawn((
                 Name::new("MenuCard"),
+                MenuCard,
                 Node {
-                    width: px(680.0),
+                    width: percent(94.0),
+                    max_width: px(680.0),
                     padding: UiRect::axes(px(44.0), px(36.0)),
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
@@ -78,6 +93,7 @@ fn spawn_menu(mut commands: Commands, assets: Res<AssetServer>) {
                 // Cartoon sky-blue title badge with bold white letters.
                 card.spawn((
                     Name::new("TitleBadge"),
+                    MenuTitleBadge,
                     Node {
                         padding: UiRect::axes(px(36.0), px(14.0)),
                         margin: UiRect::bottom(px(8.0)),
@@ -90,6 +106,7 @@ fn spawn_menu(mut commands: Commands, assets: Res<AssetServer>) {
                 ))
                 .with_children(|badge| {
                     badge.spawn((
+                        MenuTitleText,
                         Text::new("Folomkin Life"),
                         TextFont {
                             font: font_cartoon.into(),
@@ -151,6 +168,7 @@ fn spawn_menu(mut commands: Commands, assets: Res<AssetServer>) {
                 });
 
                 card.spawn((
+                    MenuDesktopHint,
                     Text::new("Enter или Пробел — начать игру  •  клик по кнопке"),
                     TextFont {
                         font: font_regular.clone().into(),
@@ -162,6 +180,7 @@ fn spawn_menu(mut commands: Commands, assets: Res<AssetServer>) {
                 ));
 
                 card.spawn((
+                    MenuDesktopHint,
                     Text::new(
                         "В игре: ПКМ — обзор, WASD — движение, колесо — приближение,\n\
                          T / Y — время суток, [ ] — скорость, H — скрыть HUD, Esc — в меню",
@@ -179,6 +198,7 @@ fn spawn_menu(mut commands: Commands, assets: Res<AssetServer>) {
             // ---- Footer note ----------------------------------------------------
             // (The text is a child so that `justify_content` can centre it.)
             root.spawn((
+                MenuDesktopHint,
                 Node {
                     position_type: PositionType::Absolute,
                     left: px(0.0),
@@ -238,5 +258,75 @@ fn style_start_button(mut buttons: StartButtonQuery) {
         } else {
             BUTTON_IDLE
         };
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn adapt_menu_for_mobile(
+    mobile: Option<Res<crate::folomkin::mobile::MobileInput>>,
+    mut card_q: Query<
+        &mut Node,
+        (
+            With<MenuCard>,
+            Without<MenuTitleBadge>,
+            Without<MenuDesktopHint>,
+        ),
+    >,
+    mut badge_q: Query<
+        &mut Node,
+        (
+            With<MenuTitleBadge>,
+            Without<MenuCard>,
+            Without<MenuDesktopHint>,
+        ),
+    >,
+    mut title_q: Query<&mut TextFont, With<MenuTitleText>>,
+    mut hints_q: Query<
+        &mut Node,
+        (
+            With<MenuDesktopHint>,
+            Without<MenuCard>,
+            Without<MenuTitleBadge>,
+        ),
+    >,
+) {
+    let (is_mob, is_port) = mobile
+        .as_deref()
+        .map(|m| (m.is_mobile, m.is_portrait))
+        .unwrap_or((false, false));
+
+    if let Ok(mut n) = card_q.single_mut() {
+        if is_mob && is_port {
+            n.padding = UiRect::axes(px(18.0), px(22.0));
+            n.row_gap = px(8.0);
+        } else if is_mob {
+            n.padding = UiRect::axes(px(22.0), px(14.0));
+            n.row_gap = px(6.0);
+        } else {
+            n.padding = UiRect::axes(px(44.0), px(36.0));
+            n.row_gap = px(10.0);
+        }
+    }
+    if let Ok(mut n) = badge_q.single_mut() {
+        n.padding = if is_mob {
+            UiRect::axes(px(20.0), px(10.0))
+        } else {
+            UiRect::axes(px(36.0), px(14.0))
+        };
+    }
+    if let Ok(mut f) = title_q.single_mut() {
+        f.font_size = FontSize::Px(if is_mob && is_port {
+            38.0
+        } else if is_mob {
+            44.0
+        } else {
+            68.0
+        });
+    }
+    let want_hints = if is_mob { Display::None } else { Display::Flex };
+    for mut n in &mut hints_q {
+        if n.display != want_hints {
+            n.display = want_hints;
+        }
     }
 }

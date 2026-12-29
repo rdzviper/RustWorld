@@ -6,6 +6,7 @@
 pub mod collisions;
 pub mod dubrovka;
 pub mod hud;
+pub mod mobile;
 pub mod orders;
 pub mod shop;
 pub mod storage;
@@ -37,6 +38,7 @@ impl Plugin for FolomkinGamePlugin {
             .init_resource::<orders::ActiveOrder>()
             .init_resource::<collisions::WorldColliders>()
             .init_resource::<dubrovka::DubrovkaMission>()
+            .init_resource::<mobile::MobileInput>()
             .add_systems(
                 Startup,
                 (
@@ -48,16 +50,22 @@ impl Plugin for FolomkinGamePlugin {
                 )
                     .in_set(SetupSet::Environment),
             )
-            .add_systems(Startup, hud::setup_gameplay_hud.in_set(SetupSet::Hud))
+            .add_systems(
+                Startup,
+                (mobile::spawn_joystick_ui, hud::setup_gameplay_hud).in_set(SetupSet::Hud),
+            )
             .add_systems(
                 Update,
                 (
+                    mobile::update_mobile_input,
+                    mobile::adapt_base_ui_for_mobile,
                     tick_hunger_and_buffs,
                     dubrovka::update_dubrovka,
                     orders::update_orders,
                     shop::update_shop_interaction,
                     hud::update_gameplay_hud,
                     hud::handle_gameover_keys,
+                    mobile::clear_mobile_pulses,
                 )
                     .chain(),
             );
