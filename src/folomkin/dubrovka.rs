@@ -617,6 +617,7 @@ pub fn update_dubrovka(
                 && let Ok(tf) = player_q.single()
             {
                 let p_xz = Vec2::new(tf.translation.x, tf.translation.z);
+                let mut near: Option<usize> = None;
                 let mut hit: Option<usize> = None;
                 for (i, pav) in mission.pavilions.iter().enumerate() {
                     if pav.checked {
@@ -624,13 +625,14 @@ pub fn update_dubrovka(
                     }
                     let d = p_xz.distance(pav.pos);
                     if d <= 5.0 {
-                        mission.near_pavilion = Some(i);
+                        near = Some(i);
                     }
                     if d <= 3.1 || (d <= 5.0 && keys.just_pressed(KeyCode::KeyE)) {
                         hit = Some(i);
                         break;
                     }
                 }
+                mission.near_pavilion = near;
                 if let Some(i) = hit {
                     let is_target = mission.pavilions[i].is_target;
                     let label = mission.pavilions[i].label;
