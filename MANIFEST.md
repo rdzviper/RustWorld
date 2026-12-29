@@ -85,6 +85,7 @@ git merge upstream/main   # или git cherry-pick <commit> для выборо�
 
 ### Новые файлы (только в нашем форке — без риска конфликтов)
 - `MANIFEST.md`, `AGENTS.md` — правила форка и инструкции агентам
+- `GAME_DESIGN.md` — геймдизайн курьерского режима **Folomkin Life** (заказы, «Пятёрочка», сытость, рейтинг Достависты)
 - `.github/workflows/pages.yml` — сборка WASM (`web-release` + `wasm-bindgen` + `wasm-opt -Os`) и деплой на GitHub Pages
 - `web/index.html` — полноэкранный контейнер `#bevy`, проверка WebGPU, экран загрузки `Folomkin Life`
 - `scripts/prepare_web_assets.py` — подготовка и сжатие ассетов для веба (`~104 МБ → ~9 МБ`)
