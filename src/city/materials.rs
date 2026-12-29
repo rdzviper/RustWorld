@@ -238,7 +238,7 @@ pub fn finalize_asphalt_wasm(
         false,
         false,
     ));
-    if let Some(mat) = standard.get_mut(&pending.material) {
+    if let Some(mut mat) = standard.get_mut(&pending.material) {
         mat.base_color = Color::WHITE;
         mat.base_color_texture = Some(asphalt_diff);
         mat.normal_map_texture = Some(asphalt_nor);

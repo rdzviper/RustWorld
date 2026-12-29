@@ -227,7 +227,7 @@ pub fn finalize_terrain_wasm(
     let albedo_h = images.add(albedo);
     let normal_h = images.add(normal);
     let arm_h = images.add(arm_img);
-    if let Some(mat) = materials.get_mut(&pending.material) {
+    if let Some(mut mat) = materials.get_mut(&pending.material) {
         mat.extension.albedo = albedo_h;
         mat.extension.normal = normal_h;
         mat.extension.arm = arm_h;
