@@ -10,7 +10,7 @@
 
 use bevy::prelude::*;
 
-use crate::camera::CameraRig;
+use crate::camera::{CameraMode, CameraRig, ThirdPersonRig};
 use crate::dev::DevOptions;
 
 #[derive(States, Default, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -41,17 +41,35 @@ impl Plugin for GameStatePlugin {
 ///
 /// On the very first startup transition `CameraRig` does not exist yet, so
 /// `setup_camera` checks the initial state itself and enables the orbit.
-fn enter_menu(rig: Option<ResMut<CameraRig>>) {
+fn enter_menu(rig: Option<ResMut<CameraRig>>, mode: Option<ResMut<CameraMode>>) {
     info!("Game state: Menu (Enter / Space / click — start, camera in attract-orbit mode)");
+    if let Some(mut mode) = mode {
+        *mode = CameraMode::Orbit;
+    }
     if let Some(mut rig) = rig {
         rig.auto_orbit = !rig.locked;
     }
 }
 
-/// Entering the game: stop the menu orbit unless `--auto-orbit` was requested.
-fn enter_playing(opts: Res<DevOptions>, rig: Option<ResMut<CameraRig>>) {
-    info!("Game state: Playing (Esc — back to menu, H — hide HUD)");
+/// Entering the game: switch to third-person follow camera behind the courier
+/// unless fixed CLI camera / `--auto-orbit` was requested.
+fn enter_playing(
+    opts: Res<DevOptions>,
+    rig: Option<ResMut<CameraRig>>,
+    mode: Option<ResMut<CameraMode>>,
+    tp: Option<ResMut<ThirdPersonRig>>,
+) {
+    info!("Game state: Playing (Esc — back to menu, V — camera mode, H — hide HUD)");
+    let fixed_orbit = opts.auto_orbit || opts.cam.is_some() || opts.look.is_some();
     if let Some(mut rig) = rig {
         rig.auto_orbit = opts.auto_orbit && !rig.locked;
+    }
+    if !fixed_orbit {
+        if let Some(mut mode) = mode {
+            *mode = CameraMode::ThirdPerson;
+        }
+        if let Some(mut tp) = tp {
+            tp.snap_next_frame();
+        }
     }
 }

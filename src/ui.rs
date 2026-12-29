@@ -147,8 +147,8 @@ fn setup_hud(mut commands: Commands, assets: Res<AssetServer>) {
         },
         BackgroundColor(Color::srgba(0.035, 0.055, 0.09, 0.5)),
         Text::new(
-            "ПКМ + мышь — обзор   •   WASD — движение   •   Q/E — поворот   •   колесо — приближение\n\
-             Пробел — автооблёт   •   T / Y — +1 / −1 час   •   [ ] — скорость   •   P — пауза   •   H — скрыть интерфейс   •   R — сброс   •   Esc — меню",
+            "WASD — шаг   •   Shift — бег   •   ПКМ/ЛКМ + мышь или Q/E — обзор   •   колесо — зум   •   V — камера (курьер / город)\n\
+             T / Y — +1 / −1 час   •   [ ] — скорость   •   P — пауза   •   R — сброс камеры   •   H — скрыть интерфейс   •   Esc — меню",
         ),
         TextFont {
             font: font_regular.clone().into(),

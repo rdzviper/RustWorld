@@ -1,7 +1,8 @@
-//! Главный герой — ходящий человек, которым управляет игрок.
+//! Главный герой — пеший курьер, которым управляет игрок.
 //!
-//! Модель: `assets/models/hero.glb` (low-poly-soldier, CC0, mintdotgg/free-animated-3d-characters).
-//! Скелет: 17 костей, анимации: idle-a, walk, jog, jump-2 и др.
+//! Модель: `assets/models/hero.glb` (Kenney Mini Characters `character-male-c`, CC0 1.0,
+//! текстура вшита в GLB) + процедурный терморюкзак, привязанный к кости `torso`.
+//! Анимации: `idle`, `walk`, `sprint`.
 
 use std::time::Duration;
 
@@ -12,6 +13,9 @@ use bevy::world_serialization::WorldInstanceReady;
 use crate::config::SetupSet;
 use crate::island::{CITY_X, CITY_Z};
 use crate::state::GameState;
+
+/// Масштаб модели Kenney Mini Characters (~0.79 м → ~1.78 м в мировых единицах).
+const PLAYER_SCALE: f32 = 2.25;
 
 pub struct PlayerPlugin;
 
@@ -48,8 +52,8 @@ struct PlayerAnimations {
 
 /// Текущее состояние движения игрока.
 #[derive(Component, Default)]
-struct PlayerMovement {
-    speed: f32,
+pub struct PlayerMovement {
+    pub speed: f32,
 }
 
 fn setup_player(mut commands: Commands, asset_server: Res<AssetServer>) {
@@ -70,13 +74,13 @@ fn spawn_player_when_ready(
 
     let gltf = gltfs.get(&gltf_handle.0).expect("loaded gltf should exist");
 
-    // Имена анимаций из README модели: idle-a, walk, jog, jump-2, ...
-    let idle_clip = gltf.named_animations.get("idle-a").cloned();
+    // Анимации Kenney Mini Characters: idle, walk, sprint.
+    let idle_clip = gltf.named_animations.get("idle").cloned();
     let walk_clip = gltf.named_animations.get("walk").cloned();
-    let jog_clip = gltf.named_animations.get("jog").cloned();
+    let jog_clip = gltf.named_animations.get("sprint").cloned();
 
-    let (clips, names) = match (idle_clip, walk_clip, jog_clip) {
-        (Some(i), Some(w), Some(j)) => (vec![i, w, j], ["idle", "walk", "jog"]),
+    let clips = match (idle_clip, walk_clip, jog_clip) {
+        (Some(i), Some(w), Some(j)) => vec![i, w, j],
         _ => {
             error!(
                 "player: missing animations in hero.glb; found: {:?}",
@@ -101,50 +105,114 @@ fn spawn_player_when_ready(
         .clone()
         .expect("hero.glb should have a default scene");
 
-    // Спавним героя в центре города (площадь перед ратушей).
+    // Спавним курьера лицом на север (-Z) — прямо в сторону моста и главной площади.
     commands
         .spawn((
             Name::new("Player"),
             Player,
             PlayerMovement::default(),
             WorldAssetRoot(scene),
-            Transform::from_xyz(CITY_X, 0.0, CITY_Z + 20.0),
+            Transform::from_xyz(CITY_X, 0.0, CITY_Z + 20.0)
+                .with_rotation(Quat::from_rotation_y(std::f32::consts::PI))
+                .with_scale(Vec3::splat(PLAYER_SCALE)),
         ))
         .observe(setup_player_scene);
 
     info!(
-        "player: spawned hero at ({}, {}, {})",
+        "player: spawned courier at ({}, {}, {})",
         CITY_X,
         0.0,
         CITY_Z + 20.0
     );
-    let _ = names;
 }
 
+#[allow(clippy::too_many_arguments)]
 fn setup_player_scene(
-    _ready: On<WorldInstanceReady>,
+    ready: On<WorldInstanceReady>,
     mut commands: Commands,
     animations: Res<PlayerAnimations>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    children_q: Query<&Children>,
+    names_q: Query<&Name>,
     mut players: Query<(Entity, &mut AnimationPlayer)>,
 ) {
-    // AnimationPlayer добавляется Bevy к корню анимации внутри сцены.
-    // Ищем его среди всех entities (в игре только один игрок).
-    for (entity, mut player) in players.iter_mut() {
-        let mut transitions = AnimationTransitions::new();
-        transitions
-            .play(&mut player, animations.idle, Duration::ZERO)
-            .repeat();
-
-        commands
-            .entity(entity)
-            .insert(AnimationGraphHandle(animations.graph_handle.clone()))
-            .insert(transitions);
-
-        info!(
-            "player: animation graph attached to entity {:?}, playing idle",
-            entity
-        );
+    let mut torso_entity = None;
+    for child in children_q.iter_descendants(ready.entity) {
+        if let Ok((entity, mut player)) = players.get_mut(child) {
+            let mut transitions = AnimationTransitions::new();
+            transitions
+                .play(&mut player, animations.idle, Duration::ZERO)
+                .repeat();
+            commands
+                .entity(entity)
+                .insert(AnimationGraphHandle(animations.graph_handle.clone()))
+                .insert(transitions);
+        }
+        if let Ok(name) = names_q.get(child)
+            && name.as_str() == "torso"
+        {
+            torso_entity = Some(child);
+        }
     }
+
+    // Терморюкзак пешего курьера, привязанный к кости `torso` (качается в такт шагам).
+    // shortcut: процедурный бокс вместо отдельного GLB-меша рюкзака; заменить при появлении готовой модели курьера.
+    let pack_parent = torso_entity.unwrap_or(ready.entity);
+    let pack_yellow = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.98, 0.78, 0.12),
+        perceptual_roughness: 0.55,
+        ..default()
+    });
+    let pack_blue = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.18, 0.65, 0.95),
+        perceptual_roughness: 0.5,
+        ..default()
+    });
+    let strap_dark = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.12, 0.14, 0.18),
+        perceptual_roughness: 0.85,
+        ..default()
+    });
+    let reflect_white = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.96, 0.98, 1.0),
+        emissive: LinearRgba::rgb(0.35, 0.4, 0.45),
+        perceptual_roughness: 0.3,
+        ..default()
+    });
+
+    commands.entity(pack_parent).with_children(|torso| {
+        // Основной термокороб за спиной (-Z — спина модели).
+        torso.spawn((
+            Name::new("CourierPackBody"),
+            Mesh3d(meshes.add(Cuboid::new(0.26, 0.28, 0.20))),
+            MeshMaterial3d(pack_yellow),
+            Transform::from_xyz(0.0, 0.13, -0.19),
+        ));
+        // Голубая крышка в цветах Folomkin Life.
+        torso.spawn((
+            Name::new("CourierPackLid"),
+            Mesh3d(meshes.add(Cuboid::new(0.275, 0.045, 0.215))),
+            MeshMaterial3d(pack_blue),
+            Transform::from_xyz(0.0, 0.275, -0.19),
+        ));
+        // Светоотражающая полоса на задней стенке.
+        torso.spawn((
+            Name::new("CourierPackReflector"),
+            Mesh3d(meshes.add(Cuboid::new(0.22, 0.04, 0.012))),
+            MeshMaterial3d(reflect_white),
+            Transform::from_xyz(0.0, 0.12, -0.292),
+        ));
+        // Плечевые лямки.
+        for sx in [-0.085f32, 0.085] {
+            torso.spawn((
+                Name::new("CourierPackStrap"),
+                Mesh3d(meshes.add(Cuboid::new(0.032, 0.19, 0.16))),
+                MeshMaterial3d(strap_dark.clone()),
+                Transform::from_xyz(sx, 0.15, -0.06),
+            ));
+        }
+    });
 }
 
 /// Движение игрока: WASD относительно камеры.
@@ -193,10 +261,12 @@ fn player_movement(
             transform.translation += move_dir * base_speed * time.delta_secs();
             movement.speed = base_speed;
 
-            // Поворот модели по направлению движения.
+            // Плавный поворот модели по направлению движения.
             if move_dir.length_squared() > 0.001 {
                 let yaw = move_dir.x.atan2(move_dir.z);
-                transform.rotation = Quat::from_rotation_y(yaw);
+                let target_rot = Quat::from_rotation_y(yaw);
+                let turn_alpha = 1.0 - (-12.0 * time.delta_secs().min(0.1)).exp();
+                transform.rotation = transform.rotation.slerp(target_rot, turn_alpha);
             }
         }
     } else {

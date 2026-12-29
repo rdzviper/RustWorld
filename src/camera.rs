@@ -33,7 +33,7 @@ use bevy::{
 use crate::config::*;
 use crate::dev::DevOptions;
 use crate::island::{CITY_X, CITY_Z};
-use crate::player::Player;
+use crate::player::{Player, PlayerMovement};
 use crate::state::GameState;
 
 /// Режим камеры.
@@ -82,26 +82,53 @@ impl CameraRig {
     }
 }
 
-/// Third-person камера: следует за игроком.
+/// Third-person камера: следует за спиной курьера с мягким демпфированием,
+/// автовыравниванием при движении, смещением за плечо и динамическим FOV на беге.
 #[derive(Resource, Clone, Debug)]
 pub struct ThirdPersonRig {
     pub yaw: f32,
     pub pitch: f32,
     pub distance: f32,
     pub height: f32,
+    pub shoulder_offset: f32,
     pub fov_deg: f32,
+    current_fov: f32,
+    smoothed_focus: Option<Vec3>,
+    manual_cooldown: f32,
 }
 
 impl Default for ThirdPersonRig {
     fn default() -> Self {
         Self {
             yaw: 0.0,
-            pitch: 0.25,
-            distance: 5.0,
-            height: 1.6,
+            pitch: 0.22,
+            distance: 4.2,
+            height: 1.38,
+            shoulder_offset: 0.35,
             fov_deg: 60.0,
+            current_fov: 60.0,
+            smoothed_focus: None,
+            manual_cooldown: 0.0,
         }
     }
+}
+
+impl ThirdPersonRig {
+    /// Сбрасывает сглаживание, чтобы при входе в режим камера сразу встала за спину.
+    pub fn snap_next_frame(&mut self) {
+        self.smoothed_focus = None;
+        self.manual_cooldown = 0.0;
+    }
+}
+
+/// Кратчайшая угловая разница в `[-PI, PI)`.
+fn angle_diff(from: f32, to: f32) -> f32 {
+    (to - from + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
+}
+
+/// Угол `yaw` камеры строго за спиной персонажа, смотрящего по `facing_yaw` (модель смотрит в `+Z`).
+fn behind_yaw(facing_yaw: f32) -> f32 {
+    facing_yaw + std::f32::consts::PI
 }
 
 pub struct CameraPlugin;
@@ -212,7 +239,10 @@ fn camera_input(
     // Переключение режима камеры: V.
     if keys.just_pressed(KeyCode::KeyV) {
         *mode = match *mode {
-            CameraMode::Orbit => CameraMode::ThirdPerson,
+            CameraMode::Orbit => {
+                tp.snap_next_frame();
+                CameraMode::ThirdPerson
+            }
             CameraMode::ThirdPerson => CameraMode::Orbit,
         };
         info!("camera: switched to {:?}", *mode);
@@ -256,16 +286,39 @@ fn camera_input(
             }
         }
         CameraMode::ThirdPerson => {
-            // Свободное движение мыши вращает камеру вокруг героя.
-            let d = motion.delta;
-            if d != Vec2::ZERO {
-                tp.yaw -= d.x * 0.005;
-                tp.pitch = (tp.pitch + d.y * 0.005).clamp(-0.3, 1.2);
+            tp.manual_cooldown = (tp.manual_cooldown - dt).max(0.0);
+
+            // Вращение камеры вокруг курьера с зажатой ПКМ (или ЛКМ) — удобно и в браузере.
+            if buttons.pressed(MouseButton::Right) || buttons.pressed(MouseButton::Left) {
+                let d = motion.delta;
+                if d != Vec2::ZERO {
+                    tp.yaw -= d.x * 0.0045;
+                    tp.pitch = (tp.pitch + d.y * 0.0045).clamp(-0.18, 1.15);
+                    tp.manual_cooldown = 1.2;
+                }
             }
 
-            // Колесо — расстояние.
+            // Поворот камеры клавишами Q / E (удобно на тачпаде).
+            let rot_speed = 1.8;
+            if keys.pressed(KeyCode::KeyQ) {
+                tp.yaw += rot_speed * dt;
+                tp.manual_cooldown = 1.2;
+            }
+            if keys.pressed(KeyCode::KeyE) {
+                tp.yaw -= rot_speed * dt;
+                tp.manual_cooldown = 1.2;
+            }
+
+            // R — быстро вернуть камеру ровно за спину.
+            if keys.just_pressed(KeyCode::KeyR) {
+                tp.pitch = 0.22;
+                tp.distance = 4.2;
+                tp.manual_cooldown = 0.0;
+            }
+
+            // Колесо — дистанция до курьера.
             if scroll.delta.y.abs() > 0.001 {
-                tp.distance = (tp.distance * (1.0 - scroll.delta.y * 0.0013)).clamp(1.5, 15.0);
+                tp.distance = (tp.distance * (1.0 - scroll.delta.y * 0.0013)).clamp(2.2, 12.0);
             }
         }
     }
@@ -273,15 +326,17 @@ fn camera_input(
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn apply_camera(
+    time: Res<Time>,
     mode: Res<CameraMode>,
     rig: Res<CameraRig>,
-    tp: Res<ThirdPersonRig>,
-    player_q: Query<&Transform, (With<Player>, Without<Camera3d>)>,
+    mut tp: ResMut<ThirdPersonRig>,
+    player_q: Query<(&Transform, &PlayerMovement), (With<Player>, Without<Camera3d>)>,
     mut cam_q: Query<(&mut Transform, &mut Projection), (With<Camera3d>, Without<Player>)>,
 ) {
     let Ok((mut tf, mut proj)) = cam_q.single_mut() else {
         return;
     };
+    let dt = time.delta_secs().min(0.1);
 
     match *mode {
         CameraMode::Orbit => {
@@ -295,21 +350,85 @@ fn apply_camera(
             }
         }
         CameraMode::ThirdPerson => {
-            if let Ok(player_tf) = player_q.single() {
+            if let Ok((player_tf, movement)) = player_q.single() {
                 let player_pos = player_tf.translation;
+                let fwd = player_tf.rotation * Vec3::Z;
+                let facing_yaw = fwd.x.atan2(fwd.z);
+
+                let focus = match tp.smoothed_focus {
+                    None => {
+                        tp.yaw = behind_yaw(facing_yaw);
+                        tp.smoothed_focus = Some(player_pos);
+                        player_pos
+                    }
+                    Some(prev) => {
+                        // Плавное автовыравнивание за спину при движении вперёд/вбок
+                        // (не крутит камеру при шаге назад к камере и после ручного обзора).
+                        let cam_fwd = Vec3::new(-tp.yaw.sin(), 0.0, -tp.yaw.cos());
+                        if movement.speed > 0.1
+                            && tp.manual_cooldown <= 0.0
+                            && fwd.dot(cam_fwd) > -0.35
+                        {
+                            let align = 1.0 - (-2.8 * dt).exp();
+                            tp.yaw += angle_diff(tp.yaw, behind_yaw(facing_yaw)) * align;
+                        }
+                        let next = prev.lerp(player_pos, 1.0 - (-10.0 * dt).exp());
+                        tp.smoothed_focus = Some(next);
+                        next
+                    }
+                };
+
+                // Вектор вправо и вперёд камеры в горизонтальной плоскости (кадрирование из-за правого плеча).
+                let right = Vec3::new(tp.yaw.cos(), 0.0, -tp.yaw.sin());
+                let cam_fwd = Vec3::new(-tp.yaw.sin(), 0.0, -tp.yaw.cos());
+                let pivot = focus + Vec3::Y * tp.height + right * tp.shoulder_offset;
+
                 let cp = tp.pitch.cos();
                 let offset =
                     Vec3::new(cp * tp.yaw.sin(), tp.pitch.sin(), cp * tp.yaw.cos()) * tp.distance;
-                let eye = player_pos + Vec3::Y * tp.height + offset;
-                let look_at = player_pos + Vec3::Y * (tp.height * 0.7);
+                let mut eye = pivot + offset;
+                // Камера не проваливается под землю при низком угле обзора.
+                eye.y = eye.y.max(focus.y + 0.45);
+
+                // Точка взгляда чуть впереди курьера, чтобы дорога и город были хорошо видны.
+                let look_at = pivot + cam_fwd * 1.2;
                 *tf = Transform::from_translation(eye).looking_at(look_at, Vec3::Y);
+
+                // Динамический FOV: +6° при беге (Shift) для ощущения скорости.
+                let target_fov = if movement.speed > 4.0 {
+                    tp.fov_deg + 6.0
+                } else {
+                    tp.fov_deg
+                };
+                tp.current_fov += (target_fov - tp.current_fov) * (1.0 - (-6.0 * dt).exp());
                 if let Projection::Perspective(p) = &mut *proj {
-                    let want = tp.fov_deg.to_radians();
+                    let want = tp.current_fov.to_radians();
                     if (p.fov - want).abs() > 1e-4 {
                         p.fov = want;
                     }
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::f32::consts::PI;
+
+    #[test]
+    fn angle_diff_wraps_shortest_path() {
+        assert!((angle_diff(0.0, 0.25) - 0.25).abs() < 1e-5);
+        assert!((angle_diff(PI - 0.1, -PI + 0.1) - 0.2).abs() < 1e-5);
+        assert!((angle_diff(-PI + 0.1, PI - 0.1) + 0.2).abs() < 1e-5);
+    }
+
+    #[test]
+    fn behind_yaw_points_opposite_facing() {
+        // Модель смотрит в -Z (facing_yaw = PI) → камера за спиной в +Z (yaw = 2*PI ≡ 0).
+        let yaw = behind_yaw(PI);
+        assert!(yaw.sin().abs() < 1e-5);
+        assert!((yaw.cos() - 1.0).abs() < 1e-5);
     }
 }
