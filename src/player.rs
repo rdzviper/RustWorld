@@ -1,7 +1,6 @@
 //! Главный герой — пеший курьер, которым управляет игрок.
 //!
-//! Модель: `assets/models/hero.glb` (Kenney Mini Characters `character-male-c`, CC0 1.0,
-//! текстура вшита в GLB) + процедурный терморюкзак, привязанный к кости `torso`.
+//! Модель: `assets/models/hero.glb` (1.75 м, 22 кости, встроенный терморюкзак и текстурный атлас).
 //! Анимации: `idle`, `walk`, `sprint`.
 
 use std::time::Duration;
@@ -13,9 +12,6 @@ use bevy::world_serialization::WorldInstanceReady;
 use crate::config::SetupSet;
 use crate::island::{CITY_X, CITY_Z};
 use crate::state::GameState;
-
-/// Масштаб модели Kenney Mini Characters (~0.79 м → ~1.78 м в мировых единицах).
-const PLAYER_SCALE: f32 = 2.25;
 
 pub struct PlayerPlugin;
 
@@ -113,8 +109,7 @@ fn spawn_player_when_ready(
             PlayerMovement::default(),
             WorldAssetRoot(scene),
             Transform::from_xyz(CITY_X, 0.0, CITY_Z + 20.0)
-                .with_rotation(Quat::from_rotation_y(std::f32::consts::PI))
-                .with_scale(Vec3::splat(PLAYER_SCALE)),
+                .with_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
         ))
         .observe(setup_player_scene);
 
@@ -126,18 +121,13 @@ fn spawn_player_when_ready(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 fn setup_player_scene(
     ready: On<WorldInstanceReady>,
     mut commands: Commands,
     animations: Res<PlayerAnimations>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
     children_q: Query<&Children>,
-    names_q: Query<&Name>,
     mut players: Query<(Entity, &mut AnimationPlayer)>,
 ) {
-    let mut torso_entity = None;
     for child in children_q.iter_descendants(ready.entity) {
         if let Ok((entity, mut player)) = players.get_mut(child) {
             let mut transitions = AnimationTransitions::new();
@@ -149,70 +139,7 @@ fn setup_player_scene(
                 .insert(AnimationGraphHandle(animations.graph_handle.clone()))
                 .insert(transitions);
         }
-        if let Ok(name) = names_q.get(child)
-            && name.as_str() == "torso"
-        {
-            torso_entity = Some(child);
-        }
     }
-
-    // Терморюкзак пешего курьера, привязанный к кости `torso` (качается в такт шагам).
-    // shortcut: процедурный бокс вместо отдельного GLB-меша рюкзака; заменить при появлении готовой модели курьера.
-    let pack_parent = torso_entity.unwrap_or(ready.entity);
-    let pack_yellow = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.98, 0.78, 0.12),
-        perceptual_roughness: 0.55,
-        ..default()
-    });
-    let pack_blue = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.18, 0.65, 0.95),
-        perceptual_roughness: 0.5,
-        ..default()
-    });
-    let strap_dark = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.12, 0.14, 0.18),
-        perceptual_roughness: 0.85,
-        ..default()
-    });
-    let reflect_white = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.96, 0.98, 1.0),
-        emissive: LinearRgba::rgb(0.35, 0.4, 0.45),
-        perceptual_roughness: 0.3,
-        ..default()
-    });
-
-    commands.entity(pack_parent).with_children(|torso| {
-        // Основной термокороб за спиной (-Z — спина модели).
-        torso.spawn((
-            Name::new("CourierPackBody"),
-            Mesh3d(meshes.add(Cuboid::new(0.26, 0.28, 0.20))),
-            MeshMaterial3d(pack_yellow),
-            Transform::from_xyz(0.0, 0.13, -0.19),
-        ));
-        // Голубая крышка в цветах Folomkin Life.
-        torso.spawn((
-            Name::new("CourierPackLid"),
-            Mesh3d(meshes.add(Cuboid::new(0.275, 0.045, 0.215))),
-            MeshMaterial3d(pack_blue),
-            Transform::from_xyz(0.0, 0.275, -0.19),
-        ));
-        // Светоотражающая полоса на задней стенке.
-        torso.spawn((
-            Name::new("CourierPackReflector"),
-            Mesh3d(meshes.add(Cuboid::new(0.22, 0.04, 0.012))),
-            MeshMaterial3d(reflect_white),
-            Transform::from_xyz(0.0, 0.12, -0.292),
-        ));
-        // Плечевые лямки.
-        for sx in [-0.085f32, 0.085] {
-            torso.spawn((
-                Name::new("CourierPackStrap"),
-                Mesh3d(meshes.add(Cuboid::new(0.032, 0.19, 0.16))),
-                MeshMaterial3d(strap_dark.clone()),
-                Transform::from_xyz(sx, 0.15, -0.06),
-            ));
-        }
-    });
 }
 
 /// Движение игрока: WASD относительно камеры.
