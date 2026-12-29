@@ -19,13 +19,15 @@ use super::{ActiveModal, ShiftState};
 pub const MOBILE_MAX_WIDTH: f32 = 820.0;
 pub const MOBILE_MAX_HEIGHT: f32 = 520.0;
 
-pub const JOYSTICK_MAX_RADIUS: f32 = 64.0;
-pub const JOYSTICK_DEADZONE: f32 = 10.0;
-pub const JOYSTICK_SHOW_THRESHOLD: f32 = 6.0;
-pub const JOYSTICK_SPRINT_RATIO: f32 = 0.75;
+pub const JOYSTICK_MAX_RADIUS: f32 = 105.0;
+pub const JOYSTICK_ANCHOR_SLIDE: f32 = 135.0;
+pub const JOYSTICK_DEADZONE: f32 = 16.0;
+pub const JOYSTICK_SHOW_THRESHOLD: f32 = 10.0;
+pub const JOYSTICK_SPRINT_RATIO: f32 = 0.82;
 
-const RING_SIZE: f32 = JOYSTICK_MAX_RADIUS * 2.0;
-const KNOB_SIZE: f32 = 52.0;
+const VISUAL_RADIUS: f32 = 68.0;
+const RING_SIZE: f32 = VISUAL_RADIUS * 2.0;
+const KNOB_SIZE: f32 = 50.0;
 
 #[derive(Resource, Debug)]
 pub struct MobileInput {
@@ -40,6 +42,7 @@ pub struct MobileInput {
     pub walk_scale: f32,
     pub sprinting: bool,
     pub joystick_visible: bool,
+    smoothed_stick: Vec2,
     /// Однокадровый импульс экранной кнопки действия (аналог `E`).
     pub action_pressed: bool,
     last_logged_mode: Option<(bool, bool)>,
@@ -59,6 +62,7 @@ impl Default for MobileInput {
             walk_scale: 0.0,
             sprinting: false,
             joystick_visible: false,
+            smoothed_stick: Vec2::ZERO,
             action_pressed: false,
             last_logged_mode: None,
         }
@@ -86,6 +90,7 @@ impl MobileInput {
         self.walk_scale = 0.0;
         self.sprinting = false;
         self.joystick_visible = false;
+        self.smoothed_stick = Vec2::ZERO;
     }
 }
 
@@ -97,32 +102,34 @@ pub fn detect_mobile_mode(width: f32, height: f32, touch_seen: bool) -> (bool, b
 }
 
 /// Чистая математика плавающего джойстика: возвращает
-/// `(new_origin, move_dir, sprinting, walk_scale, ring_visible)`.
+/// `(new_origin, raw_stick_in_unit_circle, sprinting, walk_scale, ring_visible)`.
 pub fn eval_joystick(origin: Vec2, current: Vec2) -> (Vec2, Vec2, bool, f32, bool) {
     let mut delta = current - origin;
     let mut new_origin = origin;
     let len = delta.length();
-    if len > JOYSTICK_MAX_RADIUS {
+    // Подтягиваем центр только при сильном уводе пальца, чтобы мелкое дрожание не сбивало якорь.
+    if len > JOYSTICK_ANCHOR_SLIDE {
         let dir = delta / len;
-        new_origin = current - dir * JOYSTICK_MAX_RADIUS;
-        delta = dir * JOYSTICK_MAX_RADIUS;
+        new_origin = current - dir * JOYSTICK_ANCHOR_SLIDE;
+        delta = dir * JOYSTICK_ANCHOR_SLIDE;
     }
-    let clamped_len = delta.length();
-    let visible = clamped_len >= JOYSTICK_SHOW_THRESHOLD;
-    if clamped_len <= JOYSTICK_DEADZONE {
+    let eff_len = delta.length().min(JOYSTICK_MAX_RADIUS);
+    let visible = delta.length() >= JOYSTICK_SHOW_THRESHOLD;
+    if eff_len <= JOYSTICK_DEADZONE {
         return (new_origin, Vec2::ZERO, false, 0.0, visible);
     }
-    let dir = delta / clamped_len;
-    let ratio = (clamped_len / JOYSTICK_MAX_RADIUS).clamp(0.0, 1.0);
+    let dir = delta.normalize_or_zero();
+    let ratio = (eff_len / JOYSTICK_MAX_RADIUS).clamp(0.0, 1.0);
     let sprinting = ratio >= JOYSTICK_SPRINT_RATIO;
     let walk_scale = if sprinting {
         1.0
     } else {
         let span = (JOYSTICK_MAX_RADIUS * JOYSTICK_SPRINT_RATIO - JOYSTICK_DEADZONE).max(1.0);
-        let t = ((clamped_len - JOYSTICK_DEADZONE) / span).clamp(0.0, 1.0);
-        0.55 + 0.45 * t
+        let t = ((eff_len - JOYSTICK_DEADZONE) / span).clamp(0.0, 1.0);
+        // Мягкая квадратичная кривая: лёгкий сдвиг — аккуратный шаг, без рывков.
+        0.30 + 0.70 * t * t
     };
-    (new_origin, dir, sprinting, walk_scale, visible)
+    (new_origin, dir * ratio, sprinting, walk_scale, visible)
 }
 
 #[derive(Component)]
@@ -207,6 +214,7 @@ pub fn spawn_joystick_ui(mut commands: Commands, assets: Res<AssetServer>) {
 /// Обновляет детекцию мобильного режима/ориентации и состояние плавающего джойстика.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn update_mobile_input(
+    time: Res<Time>,
     touches: Res<Touches>,
     state: Res<State<GameState>>,
     shift: Res<ShiftState>,
@@ -256,15 +264,25 @@ pub fn update_mobile_input(
         mobile.reset_joystick();
     } else {
         // 1. Обновление активного пальца или его отпускание.
+        let dt = time.delta_secs().min(0.1);
         if let Some(id) = mobile.active_touch {
             if let Some(t) = touches.get_pressed(id) {
                 mobile.current = t.position();
-                let (new_origin, dir, sprinting, walk_scale, vis) =
+                let (new_origin, raw_stick, sprinting, walk_scale, vis) =
                     eval_joystick(mobile.origin, mobile.current);
                 mobile.origin = new_origin;
-                mobile.move_dir = dir;
-                mobile.sprinting = sprinting;
-                mobile.walk_scale = walk_scale;
+                // Экспоненциальное сглаживание вектора убирает дрожание пальца и резкие рывки.
+                let smooth_alpha = 1.0 - (-9.0 * dt).exp();
+                mobile.smoothed_stick = mobile.smoothed_stick.lerp(raw_stick, smooth_alpha);
+                if raw_stick == Vec2::ZERO || mobile.smoothed_stick.length() < 0.06 {
+                    mobile.move_dir = Vec2::ZERO;
+                    mobile.walk_scale = 0.0;
+                    mobile.sprinting = false;
+                } else {
+                    mobile.move_dir = mobile.smoothed_stick.normalize_or_zero();
+                    mobile.walk_scale = walk_scale;
+                    mobile.sprinting = sprinting;
+                }
                 mobile.joystick_visible = vis;
             } else {
                 mobile.reset_joystick();
@@ -342,8 +360,9 @@ pub fn update_mobile_input(
         node.display = disp;
         *v = vis;
         if show {
-            let delta = (mobile.current - mobile.origin).clamp_length_max(JOYSTICK_MAX_RADIUS);
-            let knob_pos = mobile.origin + delta;
+            let raw_delta = mobile.current - mobile.origin;
+            let frac = (raw_delta.length() / JOYSTICK_MAX_RADIUS).clamp(0.0, 1.0);
+            let knob_pos = mobile.origin + raw_delta.normalize_or_zero() * (frac * VISUAL_RADIUS);
             node.left = px(knob_pos.x - KNOB_SIZE * 0.5);
             node.top = px(knob_pos.y - KNOB_SIZE * 0.5);
             bg.0 = knob_bg;
@@ -498,23 +517,23 @@ mod tests {
     #[test]
     fn joystick_deadzone_and_walk_vs_sprint_thresholds() {
         let origin = Vec2::new(200.0, 400.0);
-        // Внутри мёртвой зоны (8 px) — нет движения, кольцо уже видно.
-        let (_, dir, sprint, scale, vis) = eval_joystick(origin, origin + Vec2::new(0.0, -8.0));
-        assert_eq!(dir, Vec2::ZERO);
+        // Внутри мёртвой зоны (12 px) — нет движения, кольцо уже видно.
+        let (_, stick, sprint, scale, vis) = eval_joystick(origin, origin + Vec2::new(0.0, -12.0));
+        assert_eq!(stick, Vec2::ZERO);
         assert!(!sprint);
         assert_eq!(scale, 0.0);
         assert!(vis);
 
-        // Умеренное отклонение (28 px, ~44%) — плавная ходьба без бега.
-        let (_, dir, sprint, scale, vis) = eval_joystick(origin, origin + Vec2::new(0.0, -28.0));
-        assert!((dir - Vec2::new(0.0, -1.0)).length() < 1e-4);
+        // Умеренное отклонение (50 px, ~48%) — плавная ходьба без бега.
+        let (_, stick, sprint, scale, vis) = eval_joystick(origin, origin + Vec2::new(0.0, -50.0));
+        assert!((stick.normalize() - Vec2::new(0.0, -1.0)).length() < 1e-4);
         assert!(!sprint);
-        assert!(scale > 0.55 && scale < 1.0);
+        assert!(scale >= 0.30 && scale < 1.0);
         assert!(vis);
 
-        // Сильное отклонение (52 px, >75%) — бег.
-        let (_, dir, sprint, scale, _) = eval_joystick(origin, origin + Vec2::new(52.0, 0.0));
-        assert!((dir - Vec2::new(1.0, 0.0)).length() < 1e-4);
+        // Сильное отклонение (92 px, >82%) — бег.
+        let (_, stick, sprint, scale, _) = eval_joystick(origin, origin + Vec2::new(92.0, 0.0));
+        assert!((stick.normalize() - Vec2::new(1.0, 0.0)).length() < 1e-4);
         assert!(sprint);
         assert!((scale - 1.0).abs() < 1e-4);
     }
@@ -522,11 +541,11 @@ mod tests {
     #[test]
     fn joystick_floating_anchor_follows_far_drag() {
         let origin = Vec2::new(100.0, 100.0);
-        let far = Vec2::new(220.0, 100.0); // 120 px > 64 px
-        let (new_origin, dir, sprint, _, _) = eval_joystick(origin, far);
-        assert!((new_origin.x - (220.0 - JOYSTICK_MAX_RADIUS)).abs() < 1e-3);
-        assert!((far - new_origin).length() <= JOYSTICK_MAX_RADIUS + 1e-3);
-        assert!((dir - Vec2::X).length() < 1e-4);
+        let far = Vec2::new(300.0, 100.0); // 200 px > 135 px
+        let (new_origin, stick, sprint, _, _) = eval_joystick(origin, far);
+        assert!((new_origin.x - (300.0 - JOYSTICK_ANCHOR_SLIDE)).abs() < 1e-3);
+        assert!((far - new_origin).length() <= JOYSTICK_ANCHOR_SLIDE + 1e-3);
+        assert!((stick.normalize() - Vec2::X).length() < 1e-4);
         assert!(sprint);
     }
 

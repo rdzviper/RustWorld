@@ -22,9 +22,9 @@ use crate::state::GameState;
 pub const WALK_SPEED: f32 = 3.8;
 pub const SPRINT_SPEED: f32 = 8.5;
 
-const DRAIN_IDLE: f32 = 0.5;
-const DRAIN_WALK: f32 = 1.1;
-const DRAIN_SPRINT: f32 = 4.8;
+const DRAIN_IDLE: f32 = 0.125;
+const DRAIN_WALK: f32 = 0.275;
+const DRAIN_SPRINT: f32 = 1.2;
 
 const START_MONEY: i32 = 150;
 const START_SATIETY: f32 = 100.0;

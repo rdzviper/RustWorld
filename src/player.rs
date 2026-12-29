@@ -185,13 +185,15 @@ fn player_movement(
 
     let mut running = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     let mut speed_scale = 1.0f32;
+    let mut from_touch = false;
     if dir == Vec2::ZERO
         && let Some(m) = mobile.as_deref()
         && m.move_dir != Vec2::ZERO
     {
         dir = m.move_dir;
         running = m.sprinting;
-        speed_scale = m.walk_scale.clamp(0.4, 1.0);
+        speed_scale = m.walk_scale.clamp(0.25, 1.0);
+        from_touch = true;
     }
 
     let base_speed = match shift.as_deref() {
@@ -218,11 +220,12 @@ fn player_movement(
             transform.translation += move_dir * base_speed * time.delta_secs();
             movement.speed = base_speed;
 
-            // Плавный поворот модели по направлению движения.
+            // Плавный поворот модели по направлению движения (на телефоне мягче, без дёрганий).
             if move_dir.length_squared() > 0.001 {
                 let yaw = move_dir.x.atan2(move_dir.z);
                 let target_rot = Quat::from_rotation_y(yaw);
-                let turn_alpha = 1.0 - (-12.0 * time.delta_secs().min(0.1)).exp();
+                let turn_rate = if from_touch { 6.0 } else { 12.0 };
+                let turn_alpha = 1.0 - (-turn_rate * time.delta_secs().min(0.1)).exp();
                 transform.rotation = transform.rotation.slerp(target_rot, turn_alpha);
             }
         }

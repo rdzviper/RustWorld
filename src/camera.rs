@@ -379,7 +379,7 @@ fn apply_camera(
                             && tp.manual_cooldown <= 0.0
                             && fwd.dot(cam_fwd) > -0.35
                         {
-                            let rate = if is_mobile { 3.8 } else { 2.8 };
+                            let rate = if is_mobile { 1.45 } else { 2.8 };
                             let align = 1.0 - (-rate * dt).exp();
                             tp.yaw += angle_diff(tp.yaw, behind_yaw(facing_yaw)) * align;
                         }
