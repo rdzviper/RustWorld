@@ -59,6 +59,7 @@ impl DevOptions {
     }
 }
 
+#[allow(dead_code)]
 fn parse_vec3(s: &str) -> Option<Vec3> {
     let mut it = s.split(',').map(|p| p.trim().parse::<f32>().ok());
     let x = it.next()??;
@@ -68,6 +69,7 @@ fn parse_vec3(s: &str) -> Option<Vec3> {
 }
 
 /// Result of CLI parsing, kept separate from process exit so it is testable.
+#[allow(dead_code)]
 pub enum ParseOutcome {
     /// Start the app with these options.
     Run(DevOptions),
@@ -77,6 +79,12 @@ pub enum ParseOutcome {
     Error(String),
 }
 
+#[cfg(target_arch = "wasm32")]
+pub fn parse_args() -> DevOptions {
+    DevOptions::default()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn parse_args() -> DevOptions {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match parse_args_from(&args) {
@@ -92,6 +100,7 @@ pub fn parse_args() -> DevOptions {
     }
 }
 
+#[allow(dead_code)]
 pub fn parse_args_from(args: &[String]) -> ParseOutcome {
     let mut o = DevOptions::default();
     let mut i = 0;

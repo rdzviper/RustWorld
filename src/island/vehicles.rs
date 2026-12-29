@@ -15,6 +15,7 @@ use bevy::{
 
 use crate::config::SetupSet;
 use crate::island::CityRoot;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::island::terrain::assets_dir;
 use crate::plan::{CityPlan, RoadKind};
 use crate::util::rng::Rng;
@@ -64,12 +65,24 @@ fn load_cars(
                 .load(GltfAssetLabel::Scene(0).from_asset(format!("models/cars/{key}.glb"))),
         })
         .collect();
-    let colour = image::open(assets_dir().join("textures/cars/palette.png"))
-        .expect("car palette")
-        .to_rgba8();
-    let mr = image::open(assets_dir().join("textures/cars/palette_mr.png"))
-        .expect("car palette_mr")
-        .to_rgba8();
+    #[cfg(not(target_arch = "wasm32"))]
+    let (colour, mr) = (
+        image::open(assets_dir().join("textures/cars/palette.png"))
+            .expect("car palette")
+            .to_rgba8(),
+        image::open(assets_dir().join("textures/cars/palette_mr.png"))
+            .expect("car palette_mr")
+            .to_rgba8(),
+    );
+    #[cfg(target_arch = "wasm32")]
+    let (colour, mr) = (
+        image::load_from_memory(include_bytes!("../../assets/textures/cars/palette.png"))
+            .expect("car palette")
+            .to_rgba8(),
+        image::load_from_memory(include_bytes!("../../assets/textures/cars/palette_mr.png"))
+            .expect("car palette_mr")
+            .to_rgba8(),
+    );
     let paints = (0..PAINTS.len() as u32)
         .map(|col| {
             materials.add(StandardMaterial {

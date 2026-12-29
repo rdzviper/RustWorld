@@ -28,11 +28,15 @@ mod util;
 mod wildlife;
 mod world;
 
+use bevy::asset::AssetMetaCheck;
 use bevy::prelude::*;
+#[cfg(not(target_arch = "wasm32"))]
 use bevy::window::WindowResolution;
 
 use city::CityPlugin;
-use config::{SetupSet, WINDOW_HEIGHT, WINDOW_TITLE, WINDOW_WIDTH};
+#[cfg(not(target_arch = "wasm32"))]
+use config::{WINDOW_HEIGHT, WINDOW_WIDTH};
+use config::{SetupSet, WINDOW_TITLE};
 use dev::DevPlugin;
 use island::IslandPlugin;
 use menu::MenuPlugin;
@@ -46,15 +50,33 @@ fn main() {
     // Parse CLI options before the app is built: they influence the initial
     // game state, camera rig, HUD preference and time of day.
     let dev_opts = dev::parse_args();
-    let mut app = App::new();
-    app.add_plugins(DefaultPlugins.set(WindowPlugin {
-        primary_window: Some(Window {
-            title: WINDOW_TITLE.to_string(),
-            resolution: WindowResolution::new(WINDOW_WIDTH, WINDOW_HEIGHT),
-            ..default()
-        }),
+    #[cfg(target_arch = "wasm32")]
+    let primary_window = Window {
+        title: WINDOW_TITLE.to_string(),
+        canvas: Some("#bevy".into()),
+        fit_canvas_to_parent: true,
+        prevent_default_event_handling: true,
         ..default()
-    }))
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let primary_window = Window {
+        title: WINDOW_TITLE.to_string(),
+        resolution: WindowResolution::new(WINDOW_WIDTH, WINDOW_HEIGHT),
+        ..default()
+    };
+
+    let mut app = App::new();
+    app.add_plugins(
+        DefaultPlugins
+            .set(AssetPlugin {
+                meta_check: AssetMetaCheck::Never,
+                ..default()
+            })
+            .set(WindowPlugin {
+                primary_window: Some(primary_window),
+                ..default()
+            }),
+    )
     .insert_resource(dev_opts)
     .configure_sets(
         Startup,

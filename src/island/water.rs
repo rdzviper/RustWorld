@@ -21,7 +21,9 @@ use bevy::{
 };
 
 use crate::env::lighting::{DayCycle, sun_elevation_deg};
-use crate::island::terrain::{CELL, HALF, Heightmap, WATER_LEVEL, assets_dir, to_grid, vertex_pos};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::island::terrain::assets_dir;
+use crate::island::terrain::{CELL, HALF, Heightmap, WATER_LEVEL, to_grid, vertex_pos};
 use crate::island::{CITY_ELEV, CITY_SCALE, CITY_X, CITY_Z, smoothstep};
 use crate::plan::river_center_z;
 
@@ -32,7 +34,10 @@ const STEP: f32 = 1.0 / 30.0;
 /// Most steps run in one frame, so a hitch doesn't snowball.
 const MAX_STEPS_PER_FRAME: u32 = 4;
 /// Steps simulated at startup so the river is already flowing when the game opens.
+#[cfg(not(target_arch = "wasm32"))]
 const WARMUP_STEPS: u32 = 1400;
+#[cfg(target_arch = "wasm32")]
+const WARMUP_STEPS: u32 = 800;
 const WARMUP_STEP: f32 = 0.15;
 /// Manning roughness of the river bed (natural channel).
 const MANNING_N: f32 = 0.035;
@@ -61,13 +66,18 @@ pub struct WaterSim {
 
 impl WaterSim {
     pub fn load_and_warm(hm: &Heightmap) -> Self {
-        let path = assets_dir().join("terrain").join("springs.txt");
-        let mut springs = std::fs::read_to_string(&path)
-            .map(|text| parse_springs(&text))
-            .unwrap_or_else(|e| {
-                warn!("{}: {e}, the river will have no source", path.display());
-                Vec::new()
-            });
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut springs = {
+            let path = assets_dir().join("terrain").join("springs.txt");
+            std::fs::read_to_string(&path)
+                .map(|text| parse_springs(&text))
+                .unwrap_or_else(|e| {
+                    warn!("{}: {e}, the river will have no source", path.display());
+                    Vec::new()
+                })
+        };
+        #[cfg(target_arch = "wasm32")]
+        let mut springs = parse_springs(include_str!("../../assets/terrain/springs.txt"));
         // City river source: two springs at the closed west end of the carved channel.
         for lx in [-268.0f32, -242.0] {
             let pos = Vec2::new(
@@ -84,7 +94,7 @@ impl WaterSim {
             accumulator: 0.0,
             changed: true,
         };
-        let t = std::time::Instant::now();
+        let t = crate::util::Instant::now();
         for _ in 0..WARMUP_STEPS {
             sim.step(WARMUP_STEP, &hm.height);
         }

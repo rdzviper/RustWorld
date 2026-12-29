@@ -22,6 +22,7 @@ use bevy::{
 };
 use image::imageops::FilterType;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::island::terrain::assets_dir;
 
 pub type TerrainMaterial = ExtendedMaterial<StandardMaterial, TerrainExtension>;
@@ -55,11 +56,12 @@ const LAYERS: [&str; 5] = [
 ];
 
 /// Loads the layer textures and returns the terrain material.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn create(
     images: &mut Assets<Image>,
     materials: &mut Assets<TerrainMaterial>,
 ) -> Handle<TerrainMaterial> {
-    let started = std::time::Instant::now();
+    let started = crate::util::Instant::now();
     // Albedo carries most of what the eye sees, so it keeps the full 2K; normals and
     // AO/roughness are fine at 1K and that saves video memory.
     let (albedo, normal, arm) = std::thread::scope(|s| {
@@ -84,34 +86,205 @@ pub fn create(
     })
 }
 
+#[cfg(target_arch = "wasm32")]
+#[derive(Resource)]
+pub struct PendingTerrainTextures {
+    material: Handle<TerrainMaterial>,
+    diff: Vec<Handle<Image>>,
+    nor: Vec<Handle<Image>>,
+    arm: Vec<Handle<Image>>,
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn load_cpu_image(asset_server: &AssetServer, path: String) -> Handle<Image> {
+    asset_server
+        .load_builder()
+        .with_settings(|s: &mut bevy::image::ImageLoaderSettings| {
+            s.asset_usage = RenderAssetUsages::MAIN_WORLD;
+        })
+        .load(path)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn bevy_image_to_rgba(img: &Image) -> Option<image::RgbaImage> {
+    let w = img.texture_descriptor.size.width;
+    let h = img.texture_descriptor.size.height;
+    let raw = img.data.as_ref()?;
+    if raw.len() == (w as usize) * (h as usize) * 4 {
+        image::RgbaImage::from_raw(w, h, raw.clone())
+    } else {
+        None
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn placeholder_array(pixel: [u8; 4], layers: u32, srgb: bool) -> Image {
+    let mut data = Vec::with_capacity(layers as usize * 4);
+    for _ in 0..layers {
+        data.extend_from_slice(&pixel);
+    }
+    let format = if srgb {
+        TextureFormat::Rgba8UnormSrgb
+    } else {
+        TextureFormat::Rgba8Unorm
+    };
+    let mut image = Image::new_uninit(
+        Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: layers,
+        },
+        TextureDimension::D2,
+        format,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.data = Some(data);
+    image.texture_descriptor.mip_level_count = 1;
+    image.texture_view_descriptor = Some(TextureViewDescriptor {
+        dimension: Some(TextureViewDimension::D2Array),
+        ..default()
+    });
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        ..default()
+    });
+    image
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn create_wasm(
+    commands: &mut Commands,
+    asset_server: &AssetServer,
+    images: &mut Assets<Image>,
+    materials: &mut Assets<TerrainMaterial>,
+) -> Handle<TerrainMaterial> {
+    let layers = LAYERS.len() as u32;
+    let albedo = images.add(placeholder_array([74, 108, 56, 255], layers, true));
+    let normal = images.add(placeholder_array([128, 128, 255, 255], layers, false));
+    let arm = images.add(placeholder_array([255, 230, 0, 255], layers, false));
+    let material = materials.add(TerrainMaterial {
+        base: StandardMaterial {
+            base_color: Color::WHITE,
+            perceptual_roughness: 0.9,
+            reflectance: 0.35,
+            ..default()
+        },
+        extension: TerrainExtension {
+            albedo,
+            normal,
+            arm,
+        },
+    });
+    let load_layer = |map: &str| {
+        LAYERS
+            .iter()
+            .map(|layer| load_cpu_image(asset_server, format!("textures/{layer}/{map}.jpg")))
+            .collect()
+    };
+    commands.insert_resource(PendingTerrainTextures {
+        material: material.clone(),
+        diff: load_layer("diff"),
+        nor: load_layer("nor_gl"),
+        arm: load_layer("arm"),
+    });
+    material
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn finalize_terrain_wasm(
+    mut commands: Commands,
+    pending: Res<PendingTerrainTextures>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<TerrainMaterial>>,
+) {
+    let all_loaded = pending
+        .diff
+        .iter()
+        .chain(&pending.nor)
+        .chain(&pending.arm)
+        .all(|h| images.contains(h));
+    if !all_loaded {
+        return;
+    }
+    let started = crate::util::Instant::now();
+    let collect = |handles: &[Handle<Image>]| -> Option<Vec<image::RgbaImage>> {
+        handles
+            .iter()
+            .map(|h| images.get(h).and_then(bevy_image_to_rgba))
+            .collect()
+    };
+    let (Some(diff), Some(nor), Some(arm)) = (
+        collect(&pending.diff),
+        collect(&pending.nor),
+        collect(&pending.arm),
+    ) else {
+        return;
+    };
+    let albedo = build_texture_from_rgba(&diff, 1024, true, true);
+    let normal = build_texture_from_rgba(&nor, 512, false, true);
+    let arm_img = build_texture_from_rgba(&arm, 512, false, true);
+    let albedo_h = images.add(albedo);
+    let normal_h = images.add(normal);
+    let arm_h = images.add(arm_img);
+    if let Some(mat) = materials.get_mut(&pending.material) {
+        mat.extension.albedo = albedo_h;
+        mat.extension.normal = normal_h;
+        mat.extension.arm = arm_h;
+    }
+    info!(
+        "terrain textures (wasm): {} ms",
+        started.elapsed().as_millis()
+    );
+    commands.remove_resource::<PendingTerrainTextures>();
+}
+
 /// One texture array: every layer's `map` resized to `size`, with mips down to 1×1.
+#[cfg(not(target_arch = "wasm32"))]
 fn build_array(map: &str, size: u32, srgb: bool) -> Image {
     build_texture(&LAYERS, map, size, srgb, true)
 }
 
 /// A single repeating texture with mips, e.g. `texture("asphalt_02", "diff", 1024, true)`.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn texture(set: &str, map: &str, size: u32, srgb: bool) -> Image {
     build_texture(&[set], map, size, srgb, false)
 }
 
 /// Texture from assets/textures/<set>/<map>.jpg for each set (one array layer per set),
 /// resized to `size` with a full mip chain and a repeating anisotropic sampler.
+#[cfg(not(target_arch = "wasm32"))]
 fn build_texture(sets: &[&str], map: &str, size: u32, srgb: bool, array: bool) -> Image {
+    let imgs: Vec<image::RgbaImage> = sets
+        .iter()
+        .map(|layer| {
+            let path = assets_dir()
+                .join("textures")
+                .join(layer)
+                .join(format!("{map}.jpg"));
+            image::open(&path)
+                .unwrap_or_else(|e| panic!("Cannot load {}: {e}", path.display()))
+                .to_rgba8()
+        })
+        .collect();
+    build_texture_from_rgba(&imgs, size, srgb, array)
+}
+
+/// Builds a repeating, mipped (optionally 2D-array) texture from decoded RGBA8 images.
+pub fn build_texture_from_rgba(
+    imgs: &[image::RgbaImage],
+    size: u32,
+    srgb: bool,
+    array: bool,
+) -> Image {
     let mips = size.ilog2() + 1;
     let mut data = Vec::new();
     // Layer-major order: layer 0 mip 0..n, then layer 1, ...
-    for layer in sets {
-        let path = assets_dir()
-            .join("textures")
-            .join(layer)
-            .join(format!("{map}.jpg"));
-        let img = image::open(&path)
-            .unwrap_or_else(|e| panic!("Cannot load {}: {e}", path.display()))
-            .to_rgba8();
+    for img in imgs {
         let mut level = if img.width() == size && img.height() == size {
-            img
+            img.clone()
         } else {
-            image::imageops::resize(&img, size, size, FilterType::Triangle)
+            image::imageops::resize(img, size, size, FilterType::Triangle)
         };
         for mip in 0..mips {
             if mip > 0 {
@@ -131,7 +304,7 @@ fn build_texture(sets: &[&str], map: &str, size: u32, srgb: bool, array: bool) -
         Extent3d {
             width: size,
             height: size,
-            depth_or_array_layers: sets.len() as u32,
+            depth_or_array_layers: imgs.len() as u32,
         },
         TextureDimension::D2,
         format,
@@ -151,7 +324,10 @@ fn build_texture(sets: &[&str], map: &str, size: u32, srgb: bool, array: bool) -
         mag_filter: ImageFilterMode::Linear,
         min_filter: ImageFilterMode::Linear,
         mipmap_filter: ImageFilterMode::Linear,
+        #[cfg(not(target_arch = "wasm32"))]
         anisotropy_clamp: 16,
+        #[cfg(target_arch = "wasm32")]
+        anisotropy_clamp: 8,
         ..default()
     });
     image
@@ -164,17 +340,25 @@ fn build_texture(sets: &[&str], map: &str, size: u32, srgb: bool, array: bool) -
 /// - colour is bled into transparent pixels, so mips don't average leaves with black;
 /// - every mip's alpha is rescaled to keep the same share of pixels above the cutoff as the
 ///   full-size card. Plain box-filtered alpha shrinks with each mip and far trees go bald.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn card_texture(name: &str, cutoff: f32) -> Image {
     cutout_texture(&format!("textures/trees/cards/{name}.png"), cutoff)
 }
 
 /// An RGBA texture under assets/ for an alpha-masked material, prepared like the foliage
 /// cards (see [`card_texture`]).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn cutout_texture(rel_path: &str, cutoff: f32) -> Image {
     let path = assets_dir().join(rel_path);
-    let mut img = image::open(&path)
+    let img = image::open(&path)
         .unwrap_or_else(|e| panic!("Cannot load {}: {e}", path.display()))
         .to_rgba8();
+    cutout_texture_from_rgba(img, cutoff)
+}
+
+/// Prepares an already-decoded RGBA8 foliage card texture with colour bleeding and
+/// coverage-preserving alpha mipmaps.
+pub fn cutout_texture_from_rgba(mut img: image::RgbaImage, cutoff: f32) -> Image {
     bleed_colour(&mut img);
     let (w, h) = img.dimensions();
     let coverage = alpha_coverage(&img, 1.0, cutoff);

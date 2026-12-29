@@ -30,13 +30,19 @@ impl Plugin for CityPlugin {
             Startup,
             vegetation::spawn_vegetation.in_set(SetupSet::Vegetation),
         );
+        #[cfg(target_arch = "wasm32")]
+        app.add_systems(
+            Update,
+            materials::finalize_asphalt_wasm
+                .run_if(resource_exists::<materials::PendingAsphaltTextures>),
+        );
     }
 }
 
 /// Pure-data phase: generate the deterministic city plan and publish it as a
 /// resource for all later startup sets.
 fn build_plan(mut commands: Commands) {
-    let t0 = std::time::Instant::now();
+    let t0 = crate::util::Instant::now();
     let plan = build_city_plan();
     info!(
         "City plan generated in {:.1} ms: {}",

@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RustWorld — 3D-город на Rust + Bevy</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #080d16;
+      color: #f4efe6;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    #canvas-wrap {
+      width: 100vw;
+      height: 100vh;
+      position: relative;
+    }
+    canvas#bevy {
+      width: 100%;
+      height: 100%;
+      display: block;
+      outline: none;
+    }
+    #overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      background: radial-gradient(circle at 50% 35%, #162338 0%, #080d16 75%);
+      z-index: 10;
+      transition: opacity 0.45s ease;
+      padding: 24px;
+      text-align: center;
+    }
+    #overlay.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .title {
+      font-size: clamp(2rem, 5vw, 3.5rem);
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      color: #fcf3dc;
+    }
+    .subtitle {
+      font-size: 1rem;
+      color: #f5d388;
+    }
+    .spinner {
+      width: 44px;
+      height: 44px;
+      border: 4px solid rgba(255, 255, 255, 0.14);
+      border-top-color: #f5c969;
+      border-radius: 50%;
+      animation: spin 0.9s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #status {
+      font-size: 0.95rem;
+      color: #b7c6db;
+      max-width: 560px;
+      line-height: 1.5;
+    }
+    #error-box {
+      display: none;
+      max-width: 600px;
+      padding: 18px 22px;
+      border-radius: 14px;
+      background: rgba(180, 45, 45, 0.22);
+      border: 1px solid rgba(255, 110, 110, 0.45);
+      color: #ffd8d8;
+      font-size: 0.95rem;
+      line-height: 1.55;
+      text-align: left;
+    }
+    #error-box code {
+      background: rgba(0, 0, 0, 0.35);
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-wrap">
+    <canvas id="bevy" tabindex="0" oncontextmenu="return false;"></canvas>
+  </div>
+
+  <div id="overlay">
+    <div class="title">RustWorld</div>
+    <div class="subtitle">Процедурный 3D-город на Rust + Bevy (WebGPU)</div>
+    <div class="spinner" id="spinner"></div>
+    <div id="status">Загрузка WebAssembly-модуля…</div>
+    <div id="error-box"></div>
+  </div>
+
+  <script type="module">
+    const overlay = document.getElementById("overlay");
+    const statusEl = document.getElementById("status");
+    const spinner = document.getElementById("spinner");
+    const errorBox = document.getElementById("error-box");
+    const canvas = document.getElementById("bevy");
+
+    function showError(html) {
+      spinner.style.display = "none";
+      statusEl.textContent = "Не удалось запустить WebGPU-сцену";
+      errorBox.innerHTML = html;
+      errorBox.style.display = "block";
+    }
+
+    canvas.addEventListener("pointerdown", () => canvas.focus());
+
+    async function boot() {
+      if (!("gpu" in navigator)) {
+        showError(
+          "<b>Ваш браузер не поддерживает WebGPU.</b><br><br>" +
+          "Для запуска RustWorld нужен современный браузер с включённым WebGPU " +
+          "(Google Chrome / Edge / Brave, Safari 26+, либо актуальный Firefox)."
+        );
+        return;
+      }
+
+      try {
+        const adapter = await navigator.gpu.requestAdapter();
+        if (!adapter) {
+          showError(
+            "<b>WebGPU API доступен, но графический адаптер не найден.</b><br><br>" +
+            "Проверьте, что в браузере включено аппаратное ускорение (Hardware Acceleration)."
+          );
+          return;
+        }
+      } catch (e) {
+        showError("<b>Ошибка инициализации WebGPU:</b><br><code>" + String(e) + "</code>");
+        return;
+      }
+
+      statusEl.textContent = "Загрузка и компиляция WASM…";
+      try {
+        const { default: init } = await import("./rustworld.js");
+        statusEl.textContent = "Генерация города и прогрев симуляции воды…";
+
+        // Hide the overlay once Bevy resizes/starts drawing onto the canvas.
+        const hideSoon = () => {
+          setTimeout(() => {
+            overlay.classList.add("hidden");
+            canvas.focus();
+          }, 400);
+        };
+
+        try {
+          await init();
+          hideSoon();
+        } catch (err) {
+          const msg = String(err);
+          // Bevy uses a sentinel exception to hand control back to the browser event loop.
+          if (msg.includes("Using exceptions for control flow")) {
+            hideSoon();
+          } else {
+            throw err;
+          }
+        }
+      } catch (err) {
+        console.error(err);
+        showError("<b>Ошибка запуска приложения:</b><br><code>" + String(err) + "</code>");
+      }
+    }
+
+    boot();
+  </script>
+</body>
+</html>

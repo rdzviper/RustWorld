@@ -9,6 +9,11 @@ use noise::{NoiseFn, Perlin};
 
 use crate::island::smoothstep;
 use crate::island::terrain::{HALF, Heightmap, hash2};
+#[cfg(target_arch = "wasm32")]
+use crate::island::terrain_material::{
+    bevy_image_to_rgba, build_texture_from_rgba, cutout_texture_from_rgba, load_cpu_image,
+};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::island::terrain_material::{card_texture, texture};
 use crate::island::water::WaterSim;
 use crate::island::{CITY_ELEV, is_built_up};
@@ -26,17 +31,58 @@ impl Plugin for IslandEnvPlugin {
 #[derive(Component)]
 pub struct Tree;
 
+const PBR_SETS: [&str; 4] = [
+    "trees/fir_tree_01:bark",
+    "trees/pine_tree_01:bark",
+    "trees/tree_small_02:branch",
+    "aerial_rocks_02:",
+];
+const CARD_NAMES: [&str; 3] = ["spruce", "pine", "broadleaf"];
+
 /// Models made in Blender by tools/blender/trees_generate.py.
 #[derive(Resource)]
 struct VegetationAssets {
     gltf: Handle<Gltf>,
     spawned: bool,
+    #[cfg(target_arch = "wasm32")]
+    pbr_handles: Vec<[Handle<Image>; 3]>,
+    #[cfg(target_arch = "wasm32")]
+    card_handles: Vec<Handle<Image>>,
 }
 
 fn load_vegetation(mut commands: Commands, asset_server: Res<AssetServer>) {
+    #[cfg(target_arch = "wasm32")]
+    let pbr_handles: Vec<[Handle<Image>; 3]> = PBR_SETS
+        .iter()
+        .map(|entry| {
+            let (set, part) = entry.split_once(':').unwrap();
+            let path = |m: &str| {
+                if part.is_empty() {
+                    format!("textures/{set}/{m}.jpg")
+                } else {
+                    format!("textures/{set}/{part}_{m}.jpg")
+                }
+            };
+            [
+                load_cpu_image(&asset_server, path("diff")),
+                load_cpu_image(&asset_server, path("nor_gl")),
+                load_cpu_image(&asset_server, path("arm")),
+            ]
+        })
+        .collect();
+    #[cfg(target_arch = "wasm32")]
+    let card_handles: Vec<Handle<Image>> = CARD_NAMES
+        .iter()
+        .map(|c| load_cpu_image(&asset_server, format!("textures/trees/cards/{c}.png")))
+        .collect();
+
     commands.insert_resource(VegetationAssets {
         gltf: asset_server.load("models/trees.glb"),
         spawned: false,
+        #[cfg(target_arch = "wasm32")]
+        pbr_handles,
+        #[cfg(target_arch = "wasm32")]
+        card_handles,
     });
 }
 
@@ -60,18 +106,11 @@ struct VegetationMaterials {
 const LEAF_CUTOFF: f32 = 0.5;
 
 impl VegetationMaterials {
+    #[cfg(not(target_arch = "wasm32"))]
     fn load(images: &mut Assets<Image>, materials: &mut Assets<StandardMaterial>) -> Self {
-        let started = std::time::Instant::now();
-        // Bark and rock: albedo, normal and AO/roughness/metal maps ("folder:prefix").
-        let pbr_sets = [
-            "trees/fir_tree_01:bark",
-            "trees/pine_tree_01:bark",
-            "trees/tree_small_02:branch",
-            "aerial_rocks_02:",
-        ];
-        let card_names = ["spruce", "pine", "broadleaf"];
+        let started = crate::util::Instant::now();
         let (pbr, card_images) = std::thread::scope(|s| {
-            let pbr: Vec<_> = pbr_sets
+            let pbr: Vec<_> = PBR_SETS
                 .iter()
                 .map(|entry| {
                     s.spawn(move || {
@@ -91,7 +130,7 @@ impl VegetationMaterials {
                     })
                 })
                 .collect();
-            let cards: Vec<_> = card_names
+            let cards: Vec<_> = CARD_NAMES
                 .iter()
                 .map(|c| s.spawn(move || card_texture(c, LEAF_CUTOFF)))
                 .collect();
@@ -105,6 +144,41 @@ impl VegetationMaterials {
                     .collect::<Vec<_>>(),
             )
         });
+        Self::from_images(images, materials, pbr, card_images, started)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn load_wasm(
+        images: &mut Assets<Image>,
+        materials: &mut Assets<StandardMaterial>,
+        pbr_rgba: Vec<[image::RgbaImage; 3]>,
+        card_rgba: Vec<image::RgbaImage>,
+    ) -> Self {
+        let started = crate::util::Instant::now();
+        let pbr: Vec<[Image; 3]> = pbr_rgba
+            .into_iter()
+            .map(|[d, n, a]| {
+                [
+                    build_texture_from_rgba(&[d], 512, true, false),
+                    build_texture_from_rgba(&[n], 256, false, false),
+                    build_texture_from_rgba(&[a], 256, false, false),
+                ]
+            })
+            .collect();
+        let card_images: Vec<Image> = card_rgba
+            .into_iter()
+            .map(|img| cutout_texture_from_rgba(img, LEAF_CUTOFF))
+            .collect();
+        Self::from_images(images, materials, pbr, card_images, started)
+    }
+
+    fn from_images(
+        images: &mut Assets<Image>,
+        materials: &mut Assets<StandardMaterial>,
+        pbr: Vec<[Image; 3]>,
+        card_images: Vec<Image>,
+        started: crate::util::Instant,
+    ) -> Self {
         let pbr: Vec<[Handle<Image>; 3]> = pbr
             .into_iter()
             .map(|maps| maps.map(|i| images.add(i)))
@@ -218,8 +292,48 @@ fn spawn_vegetation(
             }
         }
     }
+    #[cfg(target_arch = "wasm32")]
+    let (pbr_rgba, card_rgba) = {
+        let all_ready = assets
+            .pbr_handles
+            .iter()
+            .flat_map(|arr| arr.iter())
+            .chain(assets.card_handles.iter())
+            .all(|h| images.contains(h));
+        if !all_ready {
+            return;
+        }
+        let pbr: Option<Vec<[image::RgbaImage; 3]>> = assets
+            .pbr_handles
+            .iter()
+            .map(|[d, n, a]| {
+                Some([
+                    images.get(d).and_then(bevy_image_to_rgba)?,
+                    images.get(n).and_then(bevy_image_to_rgba)?,
+                    images.get(a).and_then(bevy_image_to_rgba)?,
+                ])
+            })
+            .collect();
+        let cards: Option<Vec<image::RgbaImage>> = assets
+            .card_handles
+            .iter()
+            .map(|h| images.get(h).and_then(bevy_image_to_rgba))
+            .collect();
+        match (pbr, cards) {
+            (Some(p), Some(c)) => (p, c),
+            _ => return,
+        }
+    };
     assets.spawned = true;
+    #[cfg(target_arch = "wasm32")]
+    {
+        assets.pbr_handles.clear();
+        assets.card_handles.clear();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     let m = VegetationMaterials::load(&mut images, &mut materials);
+    #[cfg(target_arch = "wasm32")]
+    let m = VegetationMaterials::load_wasm(&mut images, &mut materials, pbr_rgba, card_rgba);
     let tree =
         |i: usize, bark: &Handle<StandardMaterial>, leaves: &Handle<StandardMaterial>| -> Model {
             vec![

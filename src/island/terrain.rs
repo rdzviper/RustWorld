@@ -8,6 +8,7 @@
 //!
 //! Rendered heights are shifted down by `CITY_ELEV` so the plateau lies at `y = 0`.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 
 use bevy::{
@@ -47,17 +48,16 @@ const SPILL_START: f32 = 278.0;
 const SPILL_END: f32 = 435.0;
 
 /// Folder with the game's assets (next to Cargo.toml under `cargo run`, next to the exe otherwise).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn assets_dir() -> PathBuf {
     bevy::asset::io::file::FileAssetReader::get_base_path().join("assets")
 }
 
-/// Reads a grid file written by the donor's terrain exporter: magic, u32 side, f32 cell, side² f32.
-pub fn read_grid(path: &Path, magic: &[u8; 4]) -> Result<Vec<f32>, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+/// Parses a grid file written by the donor's terrain exporter: magic, u32 side, f32 cell, side² f32.
+pub fn parse_grid(bytes: &[u8], label: &str, magic: &[u8; 4]) -> Result<Vec<f32>, String> {
     if bytes.len() < 12 || &bytes[0..4] != magic {
         return Err(format!(
-            "{}: not a {} file",
-            path.display(),
+            "{label}: not a {} file",
             String::from_utf8_lossy(magic)
         ));
     }
@@ -65,14 +65,13 @@ pub fn read_grid(path: &Path, magic: &[u8; 4]) -> Result<Vec<f32>, String> {
     let cell = f32::from_le_bytes(bytes[8..12].try_into().unwrap());
     if side != Heightmap::SIDE || (cell - CELL).abs() > 1e-3 {
         return Err(format!(
-            "{}: grid {side} x {cell} m, the game expects {} x {CELL} m",
-            path.display(),
+            "{label}: grid {side} x {cell} m, the game expects {} x {CELL} m",
             Heightmap::SIDE
         ));
     }
     let data = &bytes[12..];
     if data.len() != side * side * 4 {
-        return Err(format!("{}: truncated", path.display()));
+        return Err(format!("{label}: truncated"));
     }
     Ok(data
         .as_chunks::<4>()
@@ -80,6 +79,13 @@ pub fn read_grid(path: &Path, magic: &[u8; 4]) -> Result<Vec<f32>, String> {
         .iter()
         .map(|c| f32::from_le_bytes(*c))
         .collect())
+}
+
+/// Reads a grid file written by the donor's terrain exporter: magic, u32 side, f32 cell, side² f32.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read_grid(path: &Path, magic: &[u8; 4]) -> Result<Vec<f32>, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    parse_grid(&bytes, &path.display().to_string(), magic)
 }
 
 #[derive(Resource)]
@@ -96,14 +102,37 @@ impl Heightmap {
     pub const SIDE: usize = GRID + 1;
 
     pub fn load() -> Self {
-        let dir = assets_dir().join("terrain");
-        let mut height = read_grid(&dir.join("height.bin"), b"DLHM").unwrap_or_else(|e| {
-            panic!("Cannot load island terrain ({e}). Expected assets/terrain/height.bin")
-        });
-        let donor_water = read_grid(&dir.join("water.bin"), b"DLWD").unwrap_or_else(|e| {
-            warn!("No donor water grid ({e}), deriving initial water from the sea");
-            vec![0.0; Self::SIDE * Self::SIDE]
-        });
+        #[cfg(not(target_arch = "wasm32"))]
+        let (mut height, donor_water) = {
+            let dir = assets_dir().join("terrain");
+            let height = read_grid(&dir.join("height.bin"), b"DLHM").unwrap_or_else(|e| {
+                panic!("Cannot load island terrain ({e}). Expected assets/terrain/height.bin")
+            });
+            let donor_water = read_grid(&dir.join("water.bin"), b"DLWD").unwrap_or_else(|e| {
+                warn!("No donor water grid ({e}), deriving initial water from the sea");
+                vec![0.0; Self::SIDE * Self::SIDE]
+            });
+            (height, donor_water)
+        };
+        #[cfg(target_arch = "wasm32")]
+        let (mut height, donor_water) = {
+            let height = parse_grid(
+                include_bytes!("../../assets/terrain/height.bin"),
+                "height.bin",
+                b"DLHM",
+            )
+            .expect("embedded height.bin");
+            let donor_water = parse_grid(
+                include_bytes!("../../assets/terrain/water.bin"),
+                "water.bin",
+                b"DLWD",
+            )
+            .unwrap_or_else(|e| {
+                warn!("No donor water grid ({e}), deriving initial water from the sea");
+                vec![0.0; Self::SIDE * Self::SIDE]
+            });
+            (height, donor_water)
+        };
 
         let mut initial_water = vec![0.0f32; Self::SIDE * Self::SIDE];
 
@@ -246,8 +275,17 @@ pub fn spawn_terrain(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut terrain_materials: ResMut<Assets<TerrainMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    #[cfg(target_arch = "wasm32")] asset_server: Res<AssetServer>,
 ) {
+    #[cfg(not(target_arch = "wasm32"))]
     let material = terrain_material::create(&mut images, &mut terrain_materials);
+    #[cfg(target_arch = "wasm32")]
+    let material = terrain_material::create_wasm(
+        &mut commands,
+        &asset_server,
+        &mut images,
+        &mut terrain_materials,
+    );
 
     for cz in 0..CHUNKS {
         for cx in 0..CHUNKS {

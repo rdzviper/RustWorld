@@ -190,10 +190,71 @@ fn generate_water_normal_map(size: u32) -> Image {
 // Material resource
 // ---------------------------------------------------------------------------
 
+#[cfg(target_arch = "wasm32")]
+#[derive(Resource)]
+pub struct PendingAsphaltTextures {
+    material: Handle<StandardMaterial>,
+    diff: Handle<Image>,
+    nor: Handle<Image>,
+    arm: Handle<Image>,
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn finalize_asphalt_wasm(
+    mut commands: Commands,
+    pending: Res<PendingAsphaltTextures>,
+    mut images: ResMut<Assets<Image>>,
+    mut standard: ResMut<Assets<StandardMaterial>>,
+) {
+    let (Some(diff_img), Some(nor_img), Some(arm_img)) = (
+        images.get(&pending.diff),
+        images.get(&pending.nor),
+        images.get(&pending.arm),
+    ) else {
+        return;
+    };
+    let (Some(d), Some(n), Some(a)) = (
+        crate::island::terrain_material::bevy_image_to_rgba(diff_img),
+        crate::island::terrain_material::bevy_image_to_rgba(nor_img),
+        crate::island::terrain_material::bevy_image_to_rgba(arm_img),
+    ) else {
+        return;
+    };
+    let asphalt_diff = images.add(crate::island::terrain_material::build_texture_from_rgba(
+        &[d],
+        512,
+        true,
+        false,
+    ));
+    let asphalt_nor = images.add(crate::island::terrain_material::build_texture_from_rgba(
+        &[n],
+        256,
+        false,
+        false,
+    ));
+    let asphalt_arm = images.add(crate::island::terrain_material::build_texture_from_rgba(
+        &[a],
+        256,
+        false,
+        false,
+    ));
+    if let Some(mat) = standard.get_mut(&pending.material) {
+        mat.base_color = Color::WHITE;
+        mat.base_color_texture = Some(asphalt_diff);
+        mat.normal_map_texture = Some(asphalt_nor);
+        mat.metallic_roughness_texture = Some(asphalt_arm.clone());
+        mat.occlusion_texture = Some(asphalt_arm);
+        mat.perceptual_roughness = 1.0;
+        mat.metallic = 1.0;
+    }
+    commands.remove_resource::<PendingAsphaltTextures>();
+}
+
 pub fn setup_materials(
     mut commands: Commands,
     mut standard: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    #[cfg(target_arch = "wasm32")] asset_server: Res<AssetServer>,
 ) {
     let water_normal = images.add(generate_water_normal_map(256));
 
@@ -216,35 +277,64 @@ pub fn setup_materials(
     });
 
     // Photographic asphalt for the carriageways (CC0 `asphalt_02` from the donor assets).
-    let asphalt_diff = images.add(crate::island::terrain_material::texture(
-        "asphalt_02",
-        "diff",
-        1024,
-        true,
-    ));
-    let asphalt_nor = images.add(crate::island::terrain_material::texture(
-        "asphalt_02",
-        "nor_gl",
-        512,
-        false,
-    ));
-    let asphalt_arm = images.add(crate::island::terrain_material::texture(
-        "asphalt_02",
-        "arm",
-        512,
-        false,
-    ));
-    let asphalt = standard.add(StandardMaterial {
-        base_color: Color::WHITE,
-        base_color_texture: Some(asphalt_diff),
-        normal_map_texture: Some(asphalt_nor),
-        metallic_roughness_texture: Some(asphalt_arm.clone()),
-        occlusion_texture: Some(asphalt_arm),
-        perceptual_roughness: 1.0,
-        metallic: 1.0,
-        reflectance: 0.4,
-        ..default()
-    });
+    #[cfg(not(target_arch = "wasm32"))]
+    let asphalt = {
+        let asphalt_diff = images.add(crate::island::terrain_material::texture(
+            "asphalt_02",
+            "diff",
+            1024,
+            true,
+        ));
+        let asphalt_nor = images.add(crate::island::terrain_material::texture(
+            "asphalt_02",
+            "nor_gl",
+            512,
+            false,
+        ));
+        let asphalt_arm = images.add(crate::island::terrain_material::texture(
+            "asphalt_02",
+            "arm",
+            512,
+            false,
+        ));
+        standard.add(StandardMaterial {
+            base_color: Color::WHITE,
+            base_color_texture: Some(asphalt_diff),
+            normal_map_texture: Some(asphalt_nor),
+            metallic_roughness_texture: Some(asphalt_arm.clone()),
+            occlusion_texture: Some(asphalt_arm),
+            perceptual_roughness: 1.0,
+            metallic: 1.0,
+            reflectance: 0.4,
+            ..default()
+        })
+    };
+    #[cfg(target_arch = "wasm32")]
+    let asphalt = {
+        let mat = standard.add(StandardMaterial {
+            base_color: Color::srgb(0.24, 0.25, 0.27),
+            perceptual_roughness: 0.85,
+            metallic: 0.0,
+            reflectance: 0.4,
+            ..default()
+        });
+        commands.insert_resource(PendingAsphaltTextures {
+            material: mat.clone(),
+            diff: crate::island::terrain_material::load_cpu_image(
+                &asset_server,
+                "textures/asphalt_02/diff.jpg".to_string(),
+            ),
+            nor: crate::island::terrain_material::load_cpu_image(
+                &asset_server,
+                "textures/asphalt_02/nor_gl.jpg".to_string(),
+            ),
+            arm: crate::island::terrain_material::load_cpu_image(
+                &asset_server,
+                "textures/asphalt_02/arm.jpg".to_string(),
+            ),
+        });
+        mat
+    };
 
     let pool_water = standard.add(StandardMaterial {
         base_color: Color::srgb(0.12, 0.5, 0.62),

@@ -6,10 +6,18 @@ description = "RustWorld — 3D city builder / exploration sandbox on Bevy"
 publish = false
 
 [dependencies]
-bevy = { version = "0.20.1", features = ["dynamic_linking", "jpeg", "png"] }
+bevy = { version = "0.20.1", features = ["jpeg", "png"] }
 # Photorealistic island: heightmap blending noise and terrain/foliage texture decoding.
 noise = "0.9"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+bevy = { version = "0.20.1", features = ["dynamic_linking"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+bevy = { version = "0.20.1", features = ["webgpu"] }
+getrandom = { version = "0.4", features = ["wasm_js"] }
+web-time = "1.1"
 
 # Compile dependencies with optimizations even in dev builds: makes Bevy games
 # run smoothly while our own crate recompiles in seconds.
@@ -23,3 +31,8 @@ opt-level = 3
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+[profile.web-release]
+inherits = "release"
+opt-level = 2
+strip = "debuginfo"

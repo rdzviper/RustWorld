@@ -87,6 +87,12 @@ impl Plugin for IslandPlugin {
                 industry::IndustryPlugin,
                 vehicles::VehiclesPlugin,
             ));
+        #[cfg(target_arch = "wasm32")]
+        app.add_systems(
+            Update,
+            terrain_material::finalize_terrain_wasm
+                .run_if(resource_exists::<terrain_material::PendingTerrainTextures>),
+        );
     }
 }
 
