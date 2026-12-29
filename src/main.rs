@@ -18,6 +18,7 @@ mod city;
 mod config;
 mod dev;
 mod env;
+mod folomkin;
 mod island;
 mod menu;
 mod plan;
@@ -108,6 +109,7 @@ fn main() {
         PlayerPlugin,
         WildlifePlugin,
         UiPlugin,
+        folomkin::FolomkinGamePlugin,
         // DevPlugin needs DayCycle (EnvPlugin) and HudPrefs (UiPlugin).
         DevPlugin,
     ));

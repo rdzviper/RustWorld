@@ -147,6 +147,7 @@ fn player_movement(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
     state: Res<State<GameState>>,
+    shift: Option<Res<crate::folomkin::ShiftState>>,
     mut player_q: Query<(&mut Transform, &mut PlayerMovement), With<Player>>,
     camera_q: Query<&Transform, (With<Camera3d>, Without<Player>)>,
 ) {
@@ -157,6 +158,11 @@ fn player_movement(
     let Ok((mut transform, mut movement)) = player_q.single_mut() else {
         return;
     };
+
+    if shift.as_deref().is_some_and(|s| s.movement_locked()) {
+        movement.speed = 0.0;
+        return;
+    }
 
     // Направление движения от WASD.
     let mut dir = Vec2::ZERO;
@@ -174,7 +180,16 @@ fn player_movement(
     }
 
     let running = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-    let base_speed = if running { 6.0 } else { 2.5 }; // м/с: jog / walk
+    let base_speed = match shift.as_deref() {
+        Some(s) => s.move_speed(running),
+        None => {
+            if running {
+                6.0
+            } else {
+                2.5
+            }
+        }
+    };
 
     if dir != Vec2::ZERO {
         dir = dir.normalize();
@@ -227,7 +242,7 @@ fn player_animation(
 
             let target = if movement.speed < 0.1 {
                 animations.idle
-            } else if movement.speed < 4.0 {
+            } else if movement.speed < 5.0 {
                 animations.walk
             } else {
                 animations.jog

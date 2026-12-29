@@ -18,6 +18,7 @@ bevy = { version = "0.20.1", features = ["dynamic_linking"] }
 bevy = { version = "0.20.1", features = ["webgpu"] }
 getrandom = { version = "0.4", features = ["wasm_js"] }
 web-time = "1.1"
+web-sys = { version = "0.3", features = ["Window", "Storage"] }
 
 # Compile dependencies with optimizations even in dev builds: makes Bevy games
 # run smoothly while our own crate recompiles in seconds.

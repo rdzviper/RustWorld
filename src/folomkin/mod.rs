@@ -1,0 +1,207 @@
+//! Игровой режим «Folomkin Life»: жирные заказики, Пятёрочка, голод и рейтинг Достависты.
+//!
+//! Весь код изолирован в `src/folomkin/` согласно `MANIFEST.md` для бесшовных
+//! обновлений из `upstream` (`Folombas/RustWorld`).
+
+pub mod hud;
+pub mod orders;
+pub mod shop;
+pub mod storage;
+
+use bevy::prelude::*;
+
+use crate::camera::ThirdPersonRig;
+use crate::config::SetupSet;
+use crate::island::{CITY_X, CITY_Z};
+use crate::player::{Player, PlayerMovement};
+use crate::state::GameState;
+
+pub const WALK_SPEED: f32 = 3.8;
+pub const SPRINT_SPEED: f32 = 8.5;
+
+const DRAIN_IDLE: f32 = 0.5;
+const DRAIN_WALK: f32 = 1.1;
+const DRAIN_SPRINT: f32 = 4.8;
+
+const START_MONEY: i32 = 150;
+const START_SATIETY: f32 = 100.0;
+
+pub struct FolomkinGamePlugin;
+
+impl Plugin for FolomkinGamePlugin {
+    fn build(&self, app: &mut App) {
+        app.insert_resource(ShiftState::default())
+            .insert_resource(storage::load_profile())
+            .init_resource::<orders::ActiveOrder>()
+            .add_systems(
+                Startup,
+                (
+                    orders::init_order_spots,
+                    orders::spawn_order_beacons,
+                    shop::spawn_pyaterochka,
+                )
+                    .in_set(SetupSet::Environment),
+            )
+            .add_systems(Startup, hud::setup_gameplay_hud.in_set(SetupSet::Hud))
+            .add_systems(
+                Update,
+                (
+                    tick_hunger_and_buffs,
+                    orders::update_orders,
+                    shop::update_shop_interaction,
+                    hud::update_gameplay_hud,
+                    hud::handle_gameover_keys,
+                )
+                    .chain(),
+            );
+    }
+}
+
+#[derive(Resource, Debug, Clone)]
+pub struct ShiftState {
+    pub money: i32,
+    pub satiety: f32,
+    pub shift_rating: i32,
+    pub shift_delivered: u32,
+    pub shift_earned: i32,
+    pub chicory_timer: f32,
+    pub shop_open: bool,
+    pub game_over: bool,
+    pub esc_cooldown: u8,
+    pub near_shop: bool,
+    pub near_order: bool,
+    pub toast_text: String,
+    pub toast_timer: f32,
+}
+
+impl Default for ShiftState {
+    fn default() -> Self {
+        Self {
+            money: START_MONEY,
+            satiety: START_SATIETY,
+            shift_rating: 0,
+            shift_delivered: 0,
+            shift_earned: 0,
+            chicory_timer: 0.0,
+            shop_open: false,
+            game_over: false,
+            esc_cooldown: 0,
+            near_shop: false,
+            near_order: false,
+            toast_text: "Смена началась! Беги за первым заказиком — Shift ускоряет, но жжёт сытость"
+                .to_string(),
+            toast_timer: 5.5,
+        }
+    }
+}
+
+impl ShiftState {
+    /// Движение курьера заблокировано на экране магазина или Game Over.
+    pub fn movement_locked(&self) -> bool {
+        self.shop_open || self.game_over
+    }
+
+    /// Скорость перемещения с учётом бега (`Shift`), баффа цикория и слабости от голода.
+    pub fn move_speed(&self, running: bool) -> f32 {
+        let mut speed = if running { SPRINT_SPEED } else { WALK_SPEED };
+        if self.chicory_timer > 0.0 {
+            speed *= 1.15;
+        }
+        if running && self.satiety < 10.0 {
+            speed *= 0.8;
+        }
+        speed
+    }
+
+    /// Скорость убывания сытости (% в секунду).
+    pub fn satiety_drain_per_sec(&self, speed: f32) -> f32 {
+        if speed < 0.1 {
+            DRAIN_IDLE
+        } else if speed < 5.0 {
+            DRAIN_WALK
+        } else if self.chicory_timer > 0.0 {
+            DRAIN_SPRINT * 0.5
+        } else {
+            DRAIN_SPRINT
+        }
+    }
+
+    pub fn toast(&mut self, msg: impl Into<String>) {
+        self.toast_text = msg.into();
+        self.toast_timer = 4.0;
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
+fn tick_hunger_and_buffs(
+    time: Res<Time>,
+    state: Res<State<GameState>>,
+    mut shift: ResMut<ShiftState>,
+    mut profile: ResMut<storage::DostavistaProfile>,
+    player_q: Query<&PlayerMovement, With<Player>>,
+) {
+    let dt = time.delta_secs().min(0.1);
+    shift.esc_cooldown = shift.esc_cooldown.saturating_sub(1);
+    if shift.toast_timer > 0.0 {
+        shift.toast_timer = (shift.toast_timer - dt).max(0.0);
+    }
+
+    if *state.get() != GameState::Playing || shift.game_over {
+        return;
+    }
+
+    if shift.chicory_timer > 0.0 {
+        shift.chicory_timer = (shift.chicory_timer - dt).max(0.0);
+    }
+
+    if shift.shop_open {
+        return;
+    }
+
+    let speed = player_q.single().map(|m| m.speed).unwrap_or(0.0);
+    let drain = shift.satiety_drain_per_sec(speed);
+    shift.satiety = (shift.satiety - drain * dt).max(0.0);
+
+    if shift.satiety <= 0.0 {
+        shift.game_over = true;
+        shift.shop_open = false;
+        profile.record_shift(shift.shift_rating, shift.shift_delivered, shift.shift_earned);
+        storage::save_profile(&profile);
+    }
+}
+
+/// Полный перезапуск смены после Game Over.
+pub fn restart_shift(
+    shift: &mut ShiftState,
+    orders: &mut orders::ActiveOrder,
+    player_q: &mut Query<&mut Transform, With<Player>>,
+    tp: &mut ThirdPersonRig,
+) {
+    shift.reset();
+    orders.current = None;
+    orders.respawn_timer = 1.0;
+    if let Ok(mut tf) = player_q.single_mut() {
+        tf.translation = Vec3::new(CITY_X, 0.0, CITY_Z + 20.0);
+        tf.rotation = Quat::from_rotation_y(std::f32::consts::PI);
+    }
+    tp.snap_next_frame();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sprint_drains_much_faster_than_walk_and_chicory_halves_sprint_drain() {
+        let mut s = ShiftState::default();
+        let walk_drain = s.satiety_drain_per_sec(WALK_SPEED);
+        let sprint_drain = s.satiety_drain_per_sec(SPRINT_SPEED);
+        assert!(sprint_drain >= walk_drain * 4.0);
+        s.chicory_timer = 10.0;
+        let chicory_sprint = s.satiety_drain_per_sec(SPRINT_SPEED);
+        assert!((chicory_sprint - sprint_drain * 0.5).abs() < 1e-4);
+    }
+}
