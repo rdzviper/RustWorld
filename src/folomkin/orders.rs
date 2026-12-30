@@ -377,7 +377,7 @@ pub fn update_orders(
                         shift.shift_rating += rating;
                         shift.shift_delivered += 1;
 
-                        profile.total_rating += rating;
+                        profile.add_order_rating(rating);
                         profile.total_delivered += 1;
                         profile.total_earned += rub;
                         if shift.shift_rating > profile.best_shift_rating {

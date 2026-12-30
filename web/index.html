@@ -46,7 +46,7 @@
       justify-content: center;
       gap: 20px;
       background: radial-gradient(circle at 50% 35%, #2374b8 0%, #0e2c4a 60%, #081524 100%);
-      z-index: 10;
+      z-index: 40;
       transition: opacity 0.45s ease;
       padding: 24px;
       text-align: center;
@@ -101,6 +101,232 @@
       padding: 2px 6px;
       border-radius: 4px;
     }
+
+    /* ---- Player name modal & Global Leaderboard overlay ---- */
+    .fl-ui {
+      touch-action: manipulation;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    .fl-hidden { display: none !important; }
+
+    #name-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: rgba(6, 12, 22, 0.78);
+      backdrop-filter: blur(6px);
+    }
+    .fl-card {
+      width: min(94vw, 400px);
+      background: rgba(11, 18, 30, 0.96);
+      border: 2px solid #35b4ff;
+      border-radius: 20px;
+      padding: 24px 22px;
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      color: #f4efe6;
+    }
+    .fl-card h2 {
+      font-size: 1.35rem;
+      color: #ffd85c;
+      text-align: center;
+    }
+    .fl-sub {
+      font-size: 0.88rem;
+      color: #b7c8dd;
+      text-align: center;
+      line-height: 1.4;
+    }
+    #player-name-input {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 2px solid rgba(90, 175, 255, 0.55);
+      background: rgba(20, 32, 52, 0.95);
+      color: #ffffff;
+      font-size: 1.05rem;
+      outline: none;
+      user-select: text;
+      -webkit-user-select: text;
+      touch-action: auto;
+    }
+    #player-name-input:focus { border-color: #ffd85c; }
+    .fl-btn-row { display: flex; gap: 10px; justify-content: center; margin-top: 4px; }
+    .fl-btn {
+      cursor: pointer;
+      border: none;
+      border-radius: 12px;
+      padding: 11px 20px;
+      font-size: 0.98rem;
+      font-weight: 700;
+      color: #0b1320;
+      background: #facb5a;
+      transition: filter 0.15s ease;
+    }
+    .fl-btn:hover { filter: brightness(1.08); }
+    .fl-btn.secondary {
+      background: rgba(36, 52, 76, 0.95);
+      color: #d6e4f5;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+    }
+    .fl-err { font-size: 0.84rem; color: #ff8080; text-align: center; min-height: 1.1em; }
+
+    #lb-bar {
+      position: fixed;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 15;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 12px;
+      border-radius: 999px;
+      background: rgba(9, 15, 25, 0.86);
+      border: 1.5px solid rgba(255, 216, 92, 0.55);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+      max-width: 95vw;
+      font-size: 0.88rem;
+    }
+    #lb-bar button {
+      cursor: pointer;
+      border: none;
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-size: 0.84rem;
+      font-weight: 700;
+      background: rgba(255, 216, 92, 0.18);
+      color: #ffd85c;
+      white-space: nowrap;
+    }
+    #lb-bar button:hover { background: rgba(255, 216, 92, 0.3); }
+    #lb-bar-name {
+      color: #e8f1fb;
+      font-weight: 600;
+      max-width: 140px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    #lb-side {
+      position: fixed;
+      right: 18px;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 15;
+      width: 296px;
+      max-height: 82vh;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 16px 14px;
+      border-radius: 20px;
+      background: rgba(9, 15, 25, 0.86);
+      border: 1.5px solid rgba(255, 216, 92, 0.45);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+      backdrop-filter: blur(6px);
+    }
+
+    #lb-drawer {
+      position: fixed;
+      inset: 0;
+      z-index: 25;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      background: rgba(5, 10, 18, 0.78);
+      backdrop-filter: blur(5px);
+    }
+    .lb-drawer-card {
+      width: min(95vw, 440px);
+      max-height: 86vh;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 18px 16px;
+      border-radius: 20px;
+      background: rgba(10, 17, 28, 0.96);
+      border: 2px solid #ffd85c;
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
+    }
+    .lb-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .lb-title { font-size: 1.02rem; font-weight: 800; color: #ffd85c; }
+    .lb-mini-btn {
+      cursor: pointer;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      background: rgba(255, 255, 255, 0.08);
+      color: #e8f1fb;
+      border-radius: 8px;
+      padding: 4px 9px;
+      font-size: 0.8rem;
+      font-weight: 600;
+    }
+    .lb-mini-btn:hover { background: rgba(255, 255, 255, 0.16); }
+    .lb-player-chip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 10px;
+      background: rgba(53, 180, 255, 0.14);
+      border: 1px solid rgba(53, 180, 255, 0.35);
+      font-size: 0.86rem;
+      color: #d9eeff;
+    }
+    .lb-scroll { overflow-y: auto; max-height: 54vh; }
+    .lb-table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+    .lb-table th {
+      text-align: left;
+      color: #8ea6c2;
+      font-weight: 600;
+      padding: 4px 6px 6px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .lb-table th.num, .lb-table td.num { text-align: right; white-space: nowrap; }
+    .lb-table td {
+      padding: 6px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      color: #eef4fb;
+    }
+    .lb-table tr.me td {
+      background: rgba(255, 216, 92, 0.16);
+      color: #ffe27a;
+      font-weight: 700;
+    }
+    .lb-name-cell {
+      max-width: 135px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .lb-empty {
+      padding: 16px 8px;
+      text-align: center;
+      color: #93a7be;
+      font-size: 0.85rem;
+    }
+
+    @media (min-width: 1180px) {
+      body.fl-screen-menu #lb-side { display: flex; }
+      body.fl-screen-menu #lb-bar { display: none; }
+    }
+    @media (max-width: 1179px) {
+      #lb-side { display: none !important; }
+    }
   </style>
 </head>
 <body>
@@ -115,12 +341,350 @@
     <div id="error-box"></div>
   </div>
 
+  <!-- Модальное окно выбора имени курьера -->
+  <div id="name-modal" class="fl-ui fl-hidden" role="dialog" aria-modal="true">
+    <form id="name-form" class="fl-card">
+      <h2>Имя курьера</h2>
+      <div class="fl-sub">Отображается в глобальном рейтинге смен и заработка Folomkin Life</div>
+      <input
+        id="player-name-input"
+        type="text"
+        maxlength="24"
+        autocomplete="nickname"
+        placeholder="Например: Саня Курьер"
+      />
+      <div id="name-err" class="fl-err"></div>
+      <div class="fl-btn-row">
+        <button type="submit" class="fl-btn">Сохранить</button>
+        <button type="button" id="name-cancel-btn" class="fl-btn secondary fl-hidden">Отмена</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Компактная плашка рейтинга (телефон / узкие экраны / экран окончания смены) -->
+  <div id="lb-bar" class="fl-ui fl-hidden">
+    <span id="lb-bar-name">Курьер</span>
+    <button type="button" id="lb-bar-edit" title="Сменить имя">✎</button>
+    <button type="button" id="lb-bar-open">🏆 Рейтинг</button>
+  </div>
+
+  <!-- Боковая панель глобального рейтинга в главном меню на широких экранах -->
+  <aside id="lb-side" class="fl-ui fl-hidden">
+    <div class="lb-hdr">
+      <span class="lb-title">🏆 Глобальный рейтинг</span>
+      <button type="button" class="lb-mini-btn" id="lb-side-refresh" title="Обновить">↻</button>
+    </div>
+    <div class="lb-player-chip">
+      <span id="lb-side-player">👤 —</span>
+      <button type="button" class="lb-mini-btn" id="lb-side-edit">Сменить</button>
+    </div>
+    <div class="lb-scroll" id="lb-side-body"></div>
+  </aside>
+
+  <!-- Выдвижное окно полного рейтинга (телефон и экран окончания смены) -->
+  <div id="lb-drawer" class="fl-ui fl-hidden" role="dialog" aria-modal="true">
+    <div class="lb-drawer-card">
+      <div class="lb-hdr">
+        <span class="lb-title">🏆 Глобальный рейтинг</span>
+        <div style="display:flex;gap:6px;">
+          <button type="button" class="lb-mini-btn" id="lb-drawer-refresh">↻</button>
+          <button type="button" class="lb-mini-btn" id="lb-drawer-close">✕</button>
+        </div>
+      </div>
+      <div class="lb-player-chip">
+        <span id="lb-drawer-player">👤 —</span>
+        <button type="button" class="lb-mini-btn" id="lb-drawer-edit">Сменить имя</button>
+      </div>
+      <div class="lb-scroll" id="lb-drawer-body"></div>
+    </div>
+  </div>
+
   <script type="module">
     const overlay = document.getElementById("overlay");
     const statusEl = document.getElementById("status");
     const spinner = document.getElementById("spinner");
     const errorBox = document.getElementById("error-box");
     const canvas = document.getElementById("bevy");
+
+    // ---- Player identity + Global Leaderboard (folomkin.wiki/api/leaderboard) ----
+    const API_BASE = "https://folomkin.wiki/api/leaderboard";
+    const PLAYER_KEY = "folomkin_life_player_v1";
+    const PROFILE_KEY = "folomkin_life_dostavista_v1";
+
+    const nameModal = document.getElementById("name-modal");
+    const nameForm = document.getElementById("name-form");
+    const nameInput = document.getElementById("player-name-input");
+    const nameErr = document.getElementById("name-err");
+    const nameCancelBtn = document.getElementById("name-cancel-btn");
+    const lbBar = document.getElementById("lb-bar");
+    const lbBarName = document.getElementById("lb-bar-name");
+    const lbBarOpen = document.getElementById("lb-bar-open");
+    const lbSide = document.getElementById("lb-side");
+    const lbSidePlayer = document.getElementById("lb-side-player");
+    const lbSideBody = document.getElementById("lb-side-body");
+    const lbDrawer = document.getElementById("lb-drawer");
+    const lbDrawerPlayer = document.getElementById("lb-drawer-player");
+    const lbDrawerBody = document.getElementById("lb-drawer-body");
+
+    let currentScreen = "loading";
+    let lastBoard = null;
+
+    function genPlayerId() {
+      const bytes = new Uint8Array(12);
+      crypto.getRandomValues(bytes);
+      return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    }
+
+    function loadPlayer() {
+      try {
+        const raw = localStorage.getItem(PLAYER_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed.id === "string" && parsed.id.length >= 8) {
+            return { id: parsed.id, name: typeof parsed.name === "string" ? parsed.name.trim() : "" };
+          }
+        }
+      } catch (_) {}
+      const p = { id: genPlayerId(), name: "" };
+      try { localStorage.setItem(PLAYER_KEY, JSON.stringify(p)); } catch (_) {}
+      return p;
+    }
+
+    function savePlayer(p) {
+      try { localStorage.setItem(PLAYER_KEY, JSON.stringify(p)); } catch (_) {}
+    }
+
+    function readLocalProfileStats() {
+      try {
+        const raw = localStorage.getItem(PROFILE_KEY);
+        if (!raw) return { shifts: 0, total_earned: 0, total_delivered: 0, total_rating: 0 };
+        const lines = raw.split("\n");
+        const parts = (lines[0] || "").split(";");
+        const total_rating = Math.max(0, parseInt(parts[0] || "0", 10) || 0);
+        const total_delivered = Math.max(0, parseInt(parts[2] || "0", 10) || 0);
+        const total_earned = Math.max(0, parseInt(parts[3] || "0", 10) || 0);
+        const shifts = parts.length >= 5
+          ? Math.max(0, parseInt(parts[4] || "0", 10) || 0)
+          : Math.max(0, lines.length - 1);
+        return { shifts, total_earned, total_delivered, total_rating };
+      } catch (_) {
+        return { shifts: 0, total_earned: 0, total_delivered: 0, total_rating: 0 };
+      }
+    }
+
+    let player = loadPlayer();
+
+    function fmtRub(n) {
+      return Number(n || 0).toLocaleString("ru-RU") + " ₽";
+    }
+
+    function renderBoardInto(container, data) {
+      container.innerHTML = "";
+      if (!data) {
+        const div = document.createElement("div");
+        div.className = "lb-empty";
+        div.textContent = "Загрузка рейтинга…";
+        container.appendChild(div);
+        return;
+      }
+      if (data.error) {
+        const div = document.createElement("div");
+        div.className = "lb-empty";
+        div.textContent = "Рейтинг временно недоступен (оффлайн)";
+        container.appendChild(div);
+        return;
+      }
+      const entries = Array.isArray(data.entries) ? data.entries : [];
+      if (entries.length === 0) {
+        const div = document.createElement("div");
+        div.className = "lb-empty";
+        div.textContent = "Пока никого нет — стань первым курьером!";
+        container.appendChild(div);
+        return;
+      }
+      const table = document.createElement("table");
+      table.className = "lb-table";
+      table.innerHTML = '<thead><tr><th>#</th><th>Курьер</th><th class="num">Смен</th><th class="num">₽</th></tr></thead>';
+      const tbody = document.createElement("tbody");
+      let meShown = false;
+      const appendRow = (row) => {
+        const tr = document.createElement("tr");
+        if (row.player_id === player.id) {
+          tr.className = "me";
+          meShown = true;
+        }
+        const tdRank = document.createElement("td");
+        tdRank.textContent = String(row.rank);
+        const tdName = document.createElement("td");
+        tdName.className = "lb-name-cell";
+        tdName.textContent = row.name;
+        const tdShifts = document.createElement("td");
+        tdShifts.className = "num";
+        tdShifts.textContent = String(row.shifts);
+        const tdEarned = document.createElement("td");
+        tdEarned.className = "num";
+        tdEarned.textContent = fmtRub(row.total_earned);
+        tr.append(tdRank, tdName, tdShifts, tdEarned);
+        tbody.appendChild(tr);
+      };
+      for (const e of entries) appendRow(e);
+      if (!meShown && data.me) {
+        const sep = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 4;
+        td.style.textAlign = "center";
+        td.style.color = "#8ea6c2";
+        td.textContent = "· · ·";
+        sep.appendChild(td);
+        tbody.appendChild(sep);
+        appendRow(data.me);
+      }
+      table.appendChild(tbody);
+      container.appendChild(table);
+    }
+
+    function updatePlayerLabels() {
+      const label = player.name || "Без имени";
+      lbBarName.textContent = "👤 " + label;
+      lbSidePlayer.textContent = "👤 " + label;
+      lbDrawerPlayer.textContent = "👤 " + label;
+      if (currentScreen === "shift_end" && lastBoard && lastBoard.me) {
+        lbBarOpen.textContent = "🏆 #" + lastBoard.me.rank + " в рейтинге";
+      } else {
+        lbBarOpen.textContent = "🏆 Рейтинг";
+      }
+    }
+
+    function renderBoards() {
+      updatePlayerLabels();
+      renderBoardInto(lbSideBody, lastBoard);
+      renderBoardInto(lbDrawerBody, lastBoard);
+    }
+
+    async function fetchLeaderboard() {
+      try {
+        const url = `${API_BASE}?player_id=${encodeURIComponent(player.id)}&limit=15`;
+        const res = await fetch(url, { cache: "no-store" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        lastBoard = await res.json();
+      } catch (_) {
+        lastBoard = { error: true };
+      }
+      renderBoards();
+    }
+
+    async function submitLeaderboard(stats) {
+      if (!player.name) return;
+      try {
+        const res = await fetch(`${API_BASE}/submit`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            player_id: player.id,
+            name: player.name,
+            shifts: stats.shifts,
+            total_earned: stats.total_earned,
+            total_delivered: stats.total_delivered,
+            total_rating: stats.total_rating,
+          }),
+        });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        lastBoard = await res.json();
+        renderBoards();
+      } catch (_) {
+        // Оффлайн: игра продолжает работать без ошибок.
+      }
+    }
+
+    function openNameModal(allowCancel) {
+      nameErr.textContent = "";
+      nameInput.value = player.name || "";
+      nameCancelBtn.classList.toggle("fl-hidden", !allowCancel);
+      nameModal.classList.remove("fl-hidden");
+      setTimeout(() => nameInput.focus(), 40);
+    }
+
+    function closeNameModal() {
+      nameModal.classList.add("fl-hidden");
+      canvas.focus();
+    }
+
+    function openDrawer() {
+      lbDrawer.classList.remove("fl-hidden");
+      fetchLeaderboard();
+    }
+
+    function closeDrawer() {
+      lbDrawer.classList.add("fl-hidden");
+      canvas.focus();
+    }
+
+    nameInput.addEventListener("keydown", (e) => e.stopPropagation());
+    nameForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const cleaned = nameInput.value.replace(/\s+/g, " ").trim().slice(0, 24);
+      if (!cleaned) {
+        nameErr.textContent = "Введи имя (хотя бы 1 символ)";
+        return;
+      }
+      player.name = cleaned;
+      savePlayer(player);
+      updatePlayerLabels();
+      closeNameModal();
+      submitLeaderboard(readLocalProfileStats());
+    });
+    nameCancelBtn.addEventListener("click", closeNameModal);
+    document.getElementById("lb-bar-edit").addEventListener("click", () => openNameModal(true));
+    document.getElementById("lb-side-edit").addEventListener("click", () => openNameModal(true));
+    document.getElementById("lb-drawer-edit").addEventListener("click", () => {
+      closeDrawer();
+      openNameModal(true);
+    });
+    lbBarOpen.addEventListener("click", openDrawer);
+    document.getElementById("lb-drawer-close").addEventListener("click", closeDrawer);
+    lbDrawer.addEventListener("click", (e) => { if (e.target === lbDrawer) closeDrawer(); });
+    document.getElementById("lb-side-refresh").addEventListener("click", fetchLeaderboard);
+    document.getElementById("lb-drawer-refresh").addEventListener("click", fetchLeaderboard);
+
+    function applyScreenVisibility() {
+      document.body.classList.toggle("fl-screen-menu", currentScreen === "menu");
+      const showUi = currentScreen === "menu" || currentScreen === "shift_end";
+      lbBar.classList.toggle("fl-hidden", !showUi);
+      lbSide.classList.toggle("fl-hidden", currentScreen !== "menu");
+      if (!showUi) {
+        lbDrawer.classList.add("fl-hidden");
+        nameModal.classList.add("fl-hidden");
+      } else if (currentScreen === "menu" && !player.name) {
+        openNameModal(false);
+      }
+      updatePlayerLabels();
+    }
+
+    window.__folomkinSetScreen = (screen) => {
+      currentScreen = screen;
+      applyScreenVisibility();
+      if (screen === "menu") {
+        fetchLeaderboard();
+      }
+    };
+
+    window.__folomkinSyncScore = (shifts, totalEarned, totalDelivered, totalRating) => {
+      submitLeaderboard({
+        shifts,
+        total_earned: totalEarned,
+        total_delivered: totalDelivered,
+        total_rating: totalRating,
+      });
+    };
+
+    window.__folomkinIsTyping = () => {
+      if (!nameModal.classList.contains("fl-hidden")) return true;
+      if (!lbDrawer.classList.contains("fl-hidden")) return true;
+      const el = document.activeElement;
+      return Boolean(el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA"));
+    };
+
+    renderBoards();
 
     function showError(html) {
       spinner.style.display = "none";
@@ -163,7 +727,11 @@
         const hideSoon = () => {
           setTimeout(() => {
             overlay.classList.add("hidden");
-            canvas.focus();
+            if (!nameModal.classList.contains("fl-hidden")) {
+              nameInput.focus();
+            } else {
+              canvas.focus();
+            }
           }, 400);
         };
 

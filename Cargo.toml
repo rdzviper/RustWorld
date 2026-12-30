@@ -17,6 +17,7 @@ bevy = { version = "0.20.1", features = ["dynamic_linking"] }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 bevy = { version = "0.20.1", features = ["webgpu"] }
 getrandom = { version = "0.4", features = ["wasm_js"] }
+wasm-bindgen = "0.2"
 web-time = "1.1"
 web-sys = { version = "0.3", features = ["Window", "Storage"] }
 

@@ -10,13 +10,13 @@ use crate::state::GameState;
 use crate::ui::HudPrefs;
 
 use super::dubrovka::{
-    DIALOG_NODES, DubrovkaEnding, DubrovkaMission, DubrovkaPhase, FailReason, VICTORY_BONUS_RATING,
-    VICTORY_BONUS_RUB,
+    DIALOG_NODES, DubrovkaEnding, DubrovkaMission, DubrovkaPhase, FailReason,
+    RARE_MISSION_THRESHOLD, VICTORY_BONUS_RATING, VICTORY_BONUS_RUB,
 };
 use super::mobile::MobileInput;
 use super::orders::{ActiveOrder, OrderStage, OrderTier};
 use super::shop::{SHOP_ENTRANCE, SNACKS, buy_snack};
-use super::storage::DostavistaProfile;
+use super::storage::{DostavistaProfile, is_typing_in_ui};
 use super::{ActiveModal, ShiftState, restart_shift};
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
@@ -537,20 +537,20 @@ pub fn setup_gameplay_hud(mut commands: Commands, assets: Res<AssetServer>) {
                     ..default()
                 },
                 BackgroundColor(Color::srgba(0.06, 0.08, 0.13, 0.96)),
-                BorderColor::all(RED),
+                BorderColor::all(CYAN),
             ))
             .with_children(|card| {
                 card.spawn((
-                    Text::new("Смена окончена!"),
+                    Text::new("Смена окончена"),
                     TextFont {
                         font: font_bold.clone().into(),
-                        font_size: FontSize::Px(42.0),
+                        font_size: FontSize::Px(38.0),
                         ..default()
                     },
-                    TextColor(RED),
+                    TextColor(CYAN),
                 ));
                 card.spawn((
-                    Text::new("Сытость на нуле! Заказики не доставляются, в айти не вошлось…"),
+                    Text::new("Сытость на нуле — пора передохнуть. Итоги смены записаны в рейтинг!"),
                     TextFont {
                         font: font_reg.clone().into(),
                         font_size: FontSize::Px(15.0),
@@ -568,32 +568,65 @@ pub fn setup_gameplay_hud(mut commands: Commands, assets: Res<AssetServer>) {
                     },
                     TextColor(TEXT_MAIN),
                 ));
-                card.spawn((
-                    Button,
-                    Node {
-                        margin: UiRect::top(px(8.0)),
-                        padding: UiRect::axes(px(32.0), px(13.0)),
-                        border_radius: BorderRadius::all(px(14.0)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgb(0.20, 0.68, 0.96)),
-                ))
-                .observe(on_restart_click)
-                .with_children(|b| {
-                    b.spawn((
-                        Text::new("Начать новую смену (Enter)"),
-                        TextFont {
-                            font: font_bold.clone().into(),
-                            font_size: FontSize::Px(18.0),
+                card.spawn(Node {
+                    margin: UiRect::top(px(8.0)),
+                    flex_direction: FlexDirection::Row,
+                    flex_wrap: FlexWrap::Wrap,
+                    justify_content: JustifyContent::Center,
+                    column_gap: px(10.0),
+                    row_gap: px(8.0),
+                    ..default()
+                })
+                .with_children(|row| {
+                    row.spawn((
+                        Button,
+                        Node {
+                            padding: UiRect::axes(px(26.0), px(12.0)),
+                            border_radius: BorderRadius::all(px(14.0)),
                             ..default()
                         },
-                        TextColor(Color::WHITE),
-                    ));
+                        BackgroundColor(Color::srgb(0.20, 0.68, 0.96)),
+                    ))
+                    .observe(on_restart_click)
+                    .with_children(|b| {
+                        b.spawn((
+                            Text::new("Новая смена (Enter)"),
+                            TextFont {
+                                font: font_bold.clone().into(),
+                                font_size: FontSize::Px(17.0),
+                                ..default()
+                            },
+                            TextColor(Color::WHITE),
+                        ));
+                    });
+                    row.spawn((
+                        Button,
+                        Node {
+                            padding: UiRect::axes(px(22.0), px(12.0)),
+                            border_radius: BorderRadius::all(px(14.0)),
+                            border: UiRect::all(px(1.5)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.14, 0.19, 0.28, 0.95)),
+                        BorderColor::all(GOLD),
+                    ))
+                    .observe(on_return_menu_click)
+                    .with_children(|b| {
+                        b.spawn((
+                            Text::new("В меню и рейтинг"),
+                            TextFont {
+                                font: font_bold.clone().into(),
+                                font_size: FontSize::Px(16.0),
+                                ..default()
+                            },
+                            TextColor(GOLD),
+                        ));
+                    });
                 });
             });
         });
 
-    // ---- 6. Баннер запуска финала «ТЦ Дубровка» (верх-лево, под часами) -----
+    // ---- 6. Баннер запуска редкой миссии «ТЦ Дубровка» (верх-лево, под часами)
     commands
         .spawn((
             Name::new("DubrovkaTriggerBanner"),
@@ -618,7 +651,7 @@ pub fn setup_gameplay_hud(mut commands: Commands, assets: Res<AssetServer>) {
         .observe(on_start_dubrovka_click)
         .with_children(|b| {
             b.spawn((
-                Text::new("★ [M] ФИНАЛ: ТЦ «Дубровка»"),
+                Text::new("★ [M] РЕДКАЯ МИССИЯ: ТЦ «Дубровка»"),
                 TextFont {
                     font: font_bold.clone().into(),
                     font_size: FontSize::Px(15.0),
@@ -920,9 +953,7 @@ pub fn setup_gameplay_hud(mut commands: Commands, assets: Res<AssetServer>) {
                     cred.spawn((
                         HudSlot::EndingCredits,
                         Text::new(
-                            "────────  FOLOMKIN LIFE  ────────\n\
-                             Мир: RustWorld (Folombas) · Геймплей и финал «ТЦ Дубровка»: rdzviper\n\
-                             Движок: Bevy + WebGPU · Рекорды сохранены локально. Спасибо за смену!",
+                            "Смена записана в глобальный рейтинг · Следующая случайная редкая миссия через 400 очков рейтинга",
                         ),
                         TextFont {
                             font: font_reg.into(),
@@ -932,27 +963,60 @@ pub fn setup_gameplay_hud(mut commands: Commands, assets: Res<AssetServer>) {
                         TextColor(TEXT_SOFT),
                     ));
                 });
-                card.spawn((
-                    Button,
-                    Node {
-                        margin: UiRect::top(px(6.0)),
-                        padding: UiRect::axes(px(32.0), px(13.0)),
-                        border_radius: BorderRadius::all(px(14.0)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgb(0.20, 0.68, 0.96)),
-                ))
-                .observe(on_restart_click)
-                .with_children(|b| {
-                    b.spawn((
-                        Text::new("Начать новую смену (Enter)"),
-                        TextFont {
-                            font: font_bold.clone().into(),
-                            font_size: FontSize::Px(18.0),
+                card.spawn(Node {
+                    margin: UiRect::top(px(6.0)),
+                    flex_direction: FlexDirection::Row,
+                    flex_wrap: FlexWrap::Wrap,
+                    justify_content: JustifyContent::Center,
+                    column_gap: px(10.0),
+                    row_gap: px(8.0),
+                    ..default()
+                })
+                .with_children(|row| {
+                    row.spawn((
+                        Button,
+                        Node {
+                            padding: UiRect::axes(px(26.0), px(12.0)),
+                            border_radius: BorderRadius::all(px(14.0)),
                             ..default()
                         },
-                        TextColor(Color::WHITE),
-                    ));
+                        BackgroundColor(Color::srgb(0.20, 0.68, 0.96)),
+                    ))
+                    .observe(on_restart_click)
+                    .with_children(|b| {
+                        b.spawn((
+                            Text::new("Новая смена (Enter)"),
+                            TextFont {
+                                font: font_bold.clone().into(),
+                                font_size: FontSize::Px(17.0),
+                                ..default()
+                            },
+                            TextColor(Color::WHITE),
+                        ));
+                    });
+                    row.spawn((
+                        Button,
+                        Node {
+                            padding: UiRect::axes(px(22.0), px(12.0)),
+                            border_radius: BorderRadius::all(px(14.0)),
+                            border: UiRect::all(px(1.5)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.14, 0.19, 0.28, 0.95)),
+                        BorderColor::all(GOLD),
+                    ))
+                    .observe(on_return_menu_click)
+                    .with_children(|b| {
+                        b.spawn((
+                            Text::new("В меню и рейтинг"),
+                            TextFont {
+                                font: font_bold.clone().into(),
+                                font_size: FontSize::Px(16.0),
+                                ..default()
+                            },
+                            TextColor(GOLD),
+                        ));
+                    });
                 });
             });
         });
@@ -1067,10 +1131,11 @@ fn on_close_shop_click(_activate: On<Activate>, mut shift: ResMut<ShiftState>) {
 fn on_start_dubrovka_click(
     _activate: On<Activate>,
     mut shift: ResMut<ShiftState>,
+    mut profile: ResMut<DostavistaProfile>,
     mut mission: ResMut<DubrovkaMission>,
 ) {
     if mission.phase == DubrovkaPhase::Available && shift.modal == ActiveModal::None {
-        mission.start(&mut shift);
+        mission.start(&mut shift, &mut profile);
     }
 }
 
@@ -1109,6 +1174,30 @@ fn on_restart_click(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn on_return_menu_click(
+    _activate: On<Activate>,
+    mut shift: ResMut<ShiftState>,
+    profile: Res<DostavistaProfile>,
+    mut orders: ResMut<ActiveOrder>,
+    mut dubrovka: ResMut<DubrovkaMission>,
+    mut player_q: Query<&mut Transform, With<Player>>,
+    mut tp: ResMut<ThirdPersonRig>,
+    mut next: ResMut<NextState<GameState>>,
+) {
+    if shift.is_terminal() {
+        restart_shift(
+            &mut shift,
+            &profile,
+            &mut orders,
+            &mut dubrovka,
+            &mut player_q,
+            &mut tp,
+        );
+        next.set(GameState::Menu);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn handle_gameover_keys(
     keys: Res<ButtonInput<KeyCode>>,
     state: Res<State<GameState>>,
@@ -1119,7 +1208,7 @@ pub fn handle_gameover_keys(
     mut player_q: Query<&mut Transform, With<Player>>,
     mut tp: ResMut<ThirdPersonRig>,
 ) {
-    if *state.get() != GameState::Playing || !shift.is_terminal() {
+    if *state.get() != GameState::Playing || !shift.is_terminal() || is_typing_in_ui() {
         return;
     }
     if keys.just_pressed(KeyCode::Enter)
@@ -1438,9 +1527,9 @@ pub fn update_gameplay_hud(
                         let dist = delta.length().round() as i32;
                         let arrow = compass_arrow(cam_fwd, cam_right, delta);
                         text.0 = if is_mob {
-                            format!("{arrow} ★ ФИНАЛ: ТЦ «Дубровка» ({dist} м)")
+                            format!("{arrow} ★ РЕДКАЯ: ТЦ «Дубровка» ({dist} м)")
                         } else {
-                            format!("{arrow} ★ ФИНАЛ: ТЦ «Дубровка» ({dist} м) — возврат без камер")
+                            format!("{arrow} ★ РЕДКАЯ МИССИЯ: ТЦ «Дубровка» ({dist} м) — возврат без камер")
                         };
                         color.0 = Color::srgb(1.0, 0.62, 0.95);
                     }
@@ -1532,9 +1621,10 @@ pub fn update_gameplay_hud(
                 node.display = if is_mob { Display::None } else { Display::Flex };
                 if !is_mob {
                     text.0 = format!(
-                        "Ранг: {} · заказов: {}",
-                        profile.rank(),
-                        shift.shift_delivered
+                        "Смен: {} · редкая: {}/{}",
+                        profile.shifts_completed,
+                        profile.rare_mission_progress.min(RARE_MISSION_THRESHOLD),
+                        RARE_MISSION_THRESHOLD
                     );
                 }
             }
@@ -1614,24 +1704,26 @@ pub fn update_gameplay_hud(
                     let mut hist = String::new();
                     for (i, rec) in profile.history.iter().take(3).enumerate() {
                         hist.push_str(&format!(
-                            "\n  #{}: +{} рейт. · {} зак. · {} ₽",
+                            "\n  #{}: {} ₽ · {} зак. · +{} рейт.",
                             i + 1,
-                            rec.rating,
+                            rec.earned,
                             rec.delivered,
-                            rec.earned
+                            rec.rating
                         ));
                     }
                     text.0 = format!(
-                        "За смену: {} заказов · {} ₽ · +{} рейтинга\n\
-                         Общий рейтинг Достависты: {} ({})\n\
-                         Лучшая смена: +{} рейтинга\n\
+                        "За смену: {} зак. · {} ₽ · +{} рейт.\n\
+                         Всего: {} смен · {} ₽ ({})\n\
+                         До редкой миссии: {}/{}\n\
                          Последние смены:{}",
                         shift.shift_delivered,
                         shift.shift_earned,
                         shift.shift_rating,
-                        profile.total_rating,
+                        profile.shifts_completed,
+                        profile.total_earned,
                         profile.rank(),
-                        profile.best_shift_rating,
+                        profile.rare_mission_progress.min(RARE_MISSION_THRESHOLD),
+                        RARE_MISSION_THRESHOLD,
                         if hist.is_empty() { " —" } else { &hist }
                     );
                 }
@@ -1713,20 +1805,20 @@ pub fn update_gameplay_hud(
                 if let DubrovkaPhase::Ending(ending) = dubrovka.phase {
                     match ending {
                         DubrovkaEnding::Victory => {
-                            text.0 = "МИССИЯ ВЫПОЛНЕНА · ТЦ «ДУБРОВКА»".to_string();
+                            text.0 = "РЕДКАЯ МИССИЯ ВЫПОЛНЕНА · ТЦ «ДУБРОВКА»".to_string();
                             color.0 = GOLD;
                         }
                         DubrovkaEnding::Failure(FailReason::RafikExploded) => {
-                            text.0 = "ФИНАЛ ПРОВАЛЕН · РАФИК ВЗОРВАЛСЯ".to_string();
+                            text.0 = "СМЕНА ЗАВЕРШЕНА · РАФИК ВЗОРВАЛСЯ".to_string();
                             color.0 = RED;
                         }
                         DubrovkaEnding::Failure(FailReason::Fled) => {
-                            text.0 = "ФИНАЛ ПРОВАЛЕН · ДАЛ ДЁРУ".to_string();
+                            text.0 = "СМЕНА ЗАВЕРШЕНА · ДАЛ ДЁРУ".to_string();
                             color.0 = RED;
                         }
                         DubrovkaEnding::Failure(FailReason::Starved) => {
-                            text.0 = "ФИНАЛ ПРОВАЛЕН · СИЛЫ ЗАКОНЧИЛИСЬ".to_string();
-                            color.0 = RED;
+                            text.0 = "СМЕНА ЗАВЕРШЕНА · СИЛЫ ЗАКОНЧИЛИСЬ".to_string();
+                            color.0 = CYAN;
                         }
                     }
                 }
@@ -1747,7 +1839,7 @@ pub fn update_gameplay_hud(
                              Отзыв в Достависте (★★★★★ 5.0):\n\
                              «Вежливый, стрессоустойчивый курьер. Привёз возврат лично в ТЦ „Дубровка“,\n\
                              достойно выдержал разговор по понятиям. Премиальный сервис!»\n\n\
-                             Награда за финал: +{VICTORY_BONUS_RUB} ₽ · +{VICTORY_BONUS_RATING} рейтинга Достависты"
+                             Награда за редкую миссию: +{VICTORY_BONUS_RUB} ₽ · +{VICTORY_BONUS_RATING} рейтинга Достависты"
                         ),
                         DubrovkaEnding::Failure(FailReason::RafikExploded) => {
                             "Терпения не хватило — Рафик перешёл на ультразвук, накричал на всю Дубровку\n\
@@ -1774,14 +1866,14 @@ pub fn update_gameplay_hud(
                     };
                     text.0 = format!(
                         "{story}\n\n\
-                         За смену: {} заказов · {} ₽ · +{} рейтинга\n\
-                         Общий рейтинг Достависты: {} ({}) · Рекорд смены: +{}",
+                         За смену: {} зак. · {} ₽ · +{} рейт.\n\
+                         Всего в рейтинге: {} смен · {} ₽ ({})",
                         shift.shift_delivered,
                         shift.shift_earned,
                         shift.shift_rating,
-                        profile.total_rating,
+                        profile.shifts_completed,
+                        profile.total_earned,
                         profile.rank(),
-                        profile.best_shift_rating,
                     );
                 }
             }

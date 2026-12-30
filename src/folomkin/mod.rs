@@ -65,6 +65,7 @@ impl Plugin for FolomkinGamePlugin {
                     shop::update_shop_interaction,
                     hud::update_gameplay_hud,
                     hud::handle_gameover_keys,
+                    sync_web_overlay_state,
                     mobile::clear_mobile_pulses,
                 )
                     .chain(),
@@ -214,7 +215,27 @@ fn tick_hunger_and_buffs(
             shift.modal = ActiveModal::GameOver;
             profile.record_shift(shift.shift_rating, shift.shift_delivered, shift.shift_earned);
             storage::save_profile(&profile);
+            storage::sync_leaderboard(&profile);
         }
+    }
+}
+
+/// Синхронизирует состояние экранов с HTML-оверлеем (имя курьера + глобальный рейтинг).
+fn sync_web_overlay_state(
+    state: Res<State<GameState>>,
+    shift: Res<ShiftState>,
+    mut last: Local<Option<&'static str>>,
+) {
+    let screen = if *state.get() == GameState::Menu {
+        "menu"
+    } else if shift.is_terminal() {
+        "shift_end"
+    } else {
+        "playing"
+    };
+    if *last != Some(screen) {
+        *last = Some(screen);
+        storage::notify_screen(screen);
     }
 }
 

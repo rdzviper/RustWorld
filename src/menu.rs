@@ -228,6 +228,9 @@ fn start_game_on_activate(_activate: On<Activate>, mut next: ResMut<NextState<Ga
 
 /// Keyboard shortcut: Enter / NumpadEnter / Space starts the game from the menu.
 fn menu_hotkeys(keys: Res<ButtonInput<KeyCode>>, mut next: ResMut<NextState<GameState>>) {
+    if crate::folomkin::storage::is_typing_in_ui() {
+        return;
+    }
     let start = keys.just_pressed(KeyCode::Enter)
         || keys.just_pressed(KeyCode::NumpadEnter)
         || keys.just_pressed(KeyCode::Space);

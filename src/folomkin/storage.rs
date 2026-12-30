@@ -1,6 +1,8 @@
-//! Локальное хранение рейтинга Достависты (`localStorage` в WASM, память в native).
+//! Локальное хранение профиля курьера (`localStorage` в WASM) и мост к веб-рейтингу.
 
 use bevy::prelude::*;
+
+use super::dubrovka::RARE_MISSION_THRESHOLD;
 
 #[cfg(target_arch = "wasm32")]
 const STORAGE_KEY: &str = "folomkin_life_dostavista_v1";
@@ -19,6 +21,9 @@ pub struct DostavistaProfile {
     pub best_shift_rating: i32,
     pub total_delivered: u32,
     pub total_earned: i32,
+    pub shifts_completed: u32,
+    /// Накопленные очки рейтинга до следующей случайной редкой миссии (сбрасываются при старте миссии).
+    pub rare_mission_progress: i32,
     pub history: Vec<ShiftRecord>,
 }
 
@@ -27,7 +32,14 @@ impl DostavistaProfile {
         rank_name(self.total_rating)
     }
 
+    /// Начисляет рейтинг за обычный заказ: в общий счёт и в прогресс редкой миссии.
+    pub fn add_order_rating(&mut self, rating: i32) {
+        self.total_rating += rating;
+        self.rare_mission_progress += rating;
+    }
+
     pub fn record_shift(&mut self, rating: i32, delivered: u32, earned: i32) {
+        self.shifts_completed += 1;
         if rating > self.best_shift_rating {
             self.best_shift_rating = rating;
         }
@@ -44,8 +56,13 @@ impl DostavistaProfile {
 
     pub fn serialize(&self) -> String {
         let mut out = format!(
-            "{};{};{};{}",
-            self.total_rating, self.best_shift_rating, self.total_delivered, self.total_earned
+            "{};{};{};{};{};{}",
+            self.total_rating,
+            self.best_shift_rating,
+            self.total_delivered,
+            self.total_earned,
+            self.shifts_completed,
+            self.rare_mission_progress
         );
         for rec in &self.history {
             out.push('\n');
@@ -86,11 +103,23 @@ impl DostavistaProfile {
                 });
             }
         }
+        let total_rating = total_rating.max(0);
+        let shifts_completed = parts
+            .get(4)
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(history.len() as u32);
+        let rare_mission_progress = parts
+            .get(5)
+            .and_then(|s| s.parse::<i32>().ok())
+            .unwrap_or(total_rating % RARE_MISSION_THRESHOLD)
+            .max(0);
         Self {
-            total_rating: total_rating.max(0),
+            total_rating,
             best_shift_rating: best_shift_rating.max(0),
             total_delivered,
             total_earned: total_earned.max(0),
+            shifts_completed,
+            rare_mission_progress,
             history,
         }
     }
@@ -135,6 +164,61 @@ pub fn save_profile(profile: &DostavistaProfile) {
     let _ = profile;
 }
 
+#[cfg(target_arch = "wasm32")]
+mod web_bridge {
+    use wasm_bindgen::prelude::*;
+
+    #[wasm_bindgen]
+    extern "C" {
+        #[wasm_bindgen(js_namespace = window, js_name = __folomkinSetScreen)]
+        pub fn js_set_screen(screen: &str);
+
+        #[wasm_bindgen(js_namespace = window, js_name = __folomkinSyncScore)]
+        pub fn js_sync_score(
+            shifts: u32,
+            total_earned: i32,
+            total_delivered: u32,
+            total_rating: i32,
+        );
+
+        #[wasm_bindgen(js_namespace = window, js_name = __folomkinIsTyping)]
+        pub fn js_is_typing() -> bool;
+    }
+}
+
+/// Уведомляет HTML-оболочку о текущем экране (`"menu"`, `"playing"`, `"shift_end"`).
+pub fn notify_screen(screen: &str) {
+    #[cfg(target_arch = "wasm32")]
+    web_bridge::js_set_screen(screen);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = screen;
+}
+
+/// Отправляет актуальные итоги смен на глобальный рейтинг (`folomkin.wiki/api/leaderboard`).
+pub fn sync_leaderboard(profile: &DostavistaProfile) {
+    #[cfg(target_arch = "wasm32")]
+    web_bridge::js_sync_score(
+        profile.shifts_completed,
+        profile.total_earned,
+        profile.total_delivered,
+        profile.total_rating,
+    );
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = profile;
+}
+
+/// True, если фокус сейчас в HTML-поле ввода имени (чтобы Bevy не перехватывал Enter/Space).
+pub fn is_typing_in_ui() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_bridge::js_is_typing()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,19 +230,33 @@ mod tests {
             best_shift_rating: 120,
             total_delivered: 9,
             total_earned: 6200,
+            shifts_completed: 2,
+            rare_mission_progress: 140,
             history: Vec::new(),
         };
         p.record_shift(155, 3, 2100);
         p.record_shift(80, 2, 950);
         let decoded = DostavistaProfile::deserialize(&p.serialize());
         assert_eq!(decoded, p);
+        assert_eq!(decoded.shifts_completed, 4);
         assert_eq!(decoded.best_shift_rating, 155);
         assert_eq!(decoded.rank(), "Вкусняшкиизпятёрочки-мен");
     }
 
     #[test]
+    fn v1_storage_migrates_cleanly() {
+        let decoded = DostavistaProfile::deserialize("450;120;8;3000\n120|3|1500");
+        assert_eq!(decoded.total_rating, 450);
+        assert_eq!(decoded.shifts_completed, 1);
+        assert_eq!(decoded.rare_mission_progress, 50);
+    }
+
+    #[test]
     fn corrupt_storage_falls_back_to_default() {
-        assert_eq!(DostavistaProfile::deserialize("broken"), DostavistaProfile::default());
+        assert_eq!(
+            DostavistaProfile::deserialize("broken"),
+            DostavistaProfile::default()
+        );
         assert_eq!(rank_name(0), "Новичок с Тройкой");
         assert_eq!(rank_name(1200), "Айти-босс Достависты");
     }

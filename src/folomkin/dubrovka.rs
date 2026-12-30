@@ -13,12 +13,22 @@ use crate::state::GameState;
 use crate::util::rng::Rng;
 
 use super::mobile::MobileInput;
-use super::storage::{DostavistaProfile, save_profile};
+use super::storage::{DostavistaProfile, save_profile, sync_leaderboard};
 use super::{ActiveModal, ShiftState};
 
-pub const DUBROVKA_UNLOCK_RATING: i32 = 150;
+/// Порог очков рейтинга для выпадения следующей случайной редкой миссии.
+pub const RARE_MISSION_THRESHOLD: i32 = 400;
 pub const VICTORY_BONUS_RUB: i32 = 1500;
 pub const VICTORY_BONUS_RATING: i32 = 250;
+
+/// Пул суперредких случайных миссий (расширяется новыми миссиями по мере добавления).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RareMissionKind {
+    #[default]
+    Dubrovka,
+}
+
+pub const RARE_MISSION_POOL: &[RareMissionKind] = &[RareMissionKind::Dubrovka];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FailReason {
@@ -210,6 +220,7 @@ pub struct PavilionSpot {
 #[derive(Resource, Debug)]
 pub struct DubrovkaMission {
     pub phase: DubrovkaPhase,
+    pub active_kind: RareMissionKind,
     pub mall_pos: Vec2,
     pub pavilions: Vec<PavilionSpot>,
     pub politeness: i32,
@@ -223,6 +234,7 @@ impl Default for DubrovkaMission {
     fn default() -> Self {
         Self {
             phase: DubrovkaPhase::Locked,
+            active_kind: RareMissionKind::Dubrovka,
             mall_pos: Vec2::new(CITY_X + 225.0 * CITY_SCALE, CITY_Z - 81.5 * CITY_SCALE),
             pavilions: Vec::new(),
             politeness: 70,
@@ -252,12 +264,15 @@ impl DubrovkaMission {
         )
     }
 
-    pub fn start(&mut self, shift: &mut ShiftState) {
+    pub fn start(&mut self, shift: &mut ShiftState, profile: &mut DostavistaProfile) {
         self.phase = DubrovkaPhase::GoToMall;
         self.politeness = 70;
         self.rafik_anger = 65;
         self.near_pavilion = None;
         self.last_reaction.clear();
+        // Сбрасываем счётчик редкой миссии, чтобы она не выпадала повторно до новых 400 очков.
+        profile.rare_mission_progress = 0;
+        save_profile(profile);
         let n = self.pavilions.len();
         if n > 0 {
             let target_idx = self.rng.index(n);
@@ -267,12 +282,12 @@ impl DubrovkaMission {
             }
         }
         shift.modal = ActiveModal::None;
-        shift.toast("Финал! Без камеры, как настоящие мужики — неси возврат в ТЦ «Дубровка»!");
+        shift.toast("★ Редкая миссия! Без камеры, как настоящие мужики — неси возврат в ТЦ «Дубровка»!");
         info!("folomkin/dubrovka: phase -> GoToMall");
     }
 
     pub fn reset(&mut self, profile: &DostavistaProfile) {
-        self.phase = if profile.total_rating >= DUBROVKA_UNLOCK_RATING {
+        self.phase = if profile.rare_mission_progress >= RARE_MISSION_THRESHOLD {
             DubrovkaPhase::Available
         } else {
             DubrovkaPhase::Locked
@@ -302,8 +317,10 @@ impl DubrovkaMission {
             profile.total_delivered += 1;
             profile.total_earned += VICTORY_BONUS_RUB;
         }
+        profile.rare_mission_progress = 0;
         profile.record_shift(shift.shift_rating, shift.shift_delivered, shift.shift_earned);
         save_profile(profile);
+        sync_leaderboard(profile);
         self.phase = DubrovkaPhase::Ending(ending);
         shift.modal = ActiveModal::DubrovkaEnding;
         info!("folomkin/dubrovka: ending -> {ending:?}");
@@ -585,19 +602,19 @@ pub fn update_dubrovka(
 
     match mission.phase {
         DubrovkaPhase::Locked => {
-            if profile.total_rating >= DUBROVKA_UNLOCK_RATING
-                || shift.shift_rating >= DUBROVKA_UNLOCK_RATING
-            {
+            if profile.rare_mission_progress >= RARE_MISSION_THRESHOLD {
+                let pick = mission.rng.index(RARE_MISSION_POOL.len());
+                mission.active_kind = RARE_MISSION_POOL[pick];
                 mission.phase = DubrovkaPhase::Available;
                 shift.toast(
-                    "Открылся финал: ТЦ «Дубровка»! Нажми [M] или кнопку сверху, когда будешь готов",
+                    "★ Суперредкая миссия: ТЦ «Дубровка»! Нажми [M] или кнопку сверху (закроет смену в рейтинг)",
                 );
-                info!("folomkin/dubrovka: unlocked!");
+                info!("folomkin/rare_mission: rolled {:?}", mission.active_kind);
             }
         }
         DubrovkaPhase::Available => {
             if shift.modal == ActiveModal::None && keys.just_pressed(KeyCode::KeyM) {
-                mission.start(&mut shift);
+                mission.start(&mut shift, &mut profile);
             }
         }
         DubrovkaPhase::GoToMall => {
@@ -703,11 +720,12 @@ mod tests {
     fn started_dialog() -> (DubrovkaMission, ShiftState, DostavistaProfile) {
         let mut m = DubrovkaMission::default();
         let mut s = ShiftState::default();
-        let p = DostavistaProfile {
-            total_rating: 160,
+        let mut p = DostavistaProfile {
+            total_rating: 400,
+            rare_mission_progress: 400,
             ..default()
         };
-        m.start(&mut s);
+        m.start(&mut s, &mut p);
         m.phase = DubrovkaPhase::Dialog(0);
         s.modal = ActiveModal::DubrovkaDialog;
         (m, s, p)
@@ -716,14 +734,19 @@ mod tests {
     #[test]
     fn polite_path_wins_dubrovka_and_awards_bonus() {
         let (mut m, mut s, mut p) = started_dialog();
+        assert_eq!(p.rare_mission_progress, 0);
         // Вежливые выборы на всех 4 узлах (индекс 0).
         for _ in 0..4 {
             m.choose_dialog(0, &mut s, &mut p);
         }
         assert_eq!(m.phase, DubrovkaPhase::Ending(DubrovkaEnding::Victory));
         assert_eq!(s.modal, ActiveModal::DubrovkaEnding);
-        assert_eq!(p.total_rating, 160 + VICTORY_BONUS_RATING);
+        assert_eq!(p.total_rating, 400 + VICTORY_BONUS_RATING);
+        assert_eq!(p.rare_mission_progress, 0);
+        assert_eq!(p.shifts_completed, 1);
         assert_eq!(s.money, 150 + VICTORY_BONUS_RUB);
+        m.reset(&p);
+        assert_eq!(m.phase, DubrovkaPhase::Locked);
     }
 
     #[test]
