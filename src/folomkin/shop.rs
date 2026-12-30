@@ -22,6 +22,7 @@ pub struct SnackItem {
     pub effect: &'static str,
     pub price: i32,
     pub satiety: f32,
+    pub bladder: f32,
     pub chicory_secs: f32,
     pub bonus_rating: i32,
 }
@@ -33,15 +34,17 @@ pub const SNACKS: [SnackItem; 4] = [
         effect: "+25% сытости",
         price: 120,
         satiety: 25.0,
+        bladder: 0.0,
         chicory_secs: 0.0,
         bonus_rating: 0,
     },
     SnackItem {
         name: "Кружка цикория",
-        lore: "Напиток здоровых людей, без кофеина",
-        effect: "+20% сытости · 20с бег +15% и голод ×0.5",
+        lore: "Напиток здоровых людей, без кофеина (мочегонный!)",
+        effect: "+20% сытости · 20с бег +15% · +22% пузырь",
         price: 200,
         satiety: 20.0,
+        bladder: 22.0,
         chicory_secs: 20.0,
         bonus_rating: 0,
     },
@@ -51,6 +54,7 @@ pub const SNACKS: [SnackItem; 4] = [
         effect: "+60% сытости",
         price: 340,
         satiety: 60.0,
+        bladder: 6.0,
         chicory_secs: 0.0,
         bonus_rating: 0,
     },
@@ -60,6 +64,7 @@ pub const SNACKS: [SnackItem; 4] = [
         effect: "100% сытости · +20 рейтинга Достависты",
         price: 600,
         satiety: 100.0,
+        bladder: 8.0,
         chicory_secs: 0.0,
         bonus_rating: 20,
     },
@@ -76,6 +81,9 @@ pub fn buy_snack(shift: &mut ShiftState, profile: &mut DostavistaProfile, idx: u
     }
     shift.money -= item.price;
     shift.satiety = (shift.satiety + item.satiety).min(100.0);
+    if item.bladder > 0.0 {
+        shift.bladder = (shift.bladder + item.bladder).min(100.0);
+    }
     if item.chicory_secs > 0.0 {
         shift.chicory_timer = shift.chicory_timer.max(item.chicory_secs);
     }

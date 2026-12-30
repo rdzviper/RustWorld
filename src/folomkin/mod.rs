@@ -8,6 +8,7 @@ pub mod dubrovka;
 pub mod hud;
 pub mod mobile;
 pub mod orders;
+pub mod pee;
 pub mod shop;
 pub mod storage;
 
@@ -26,6 +27,9 @@ const DRAIN_IDLE: f32 = 0.125;
 const DRAIN_WALK: f32 = 0.275;
 const DRAIN_SPRINT: f32 = 1.2;
 
+const BLADDER_FILL_BASE: f32 = 0.45;
+const BLADDER_FILL_CHICORY: f32 = 1.65;
+
 const START_MONEY: i32 = 150;
 const START_SATIETY: f32 = 100.0;
 
@@ -39,6 +43,7 @@ impl Plugin for FolomkinGamePlugin {
             .init_resource::<collisions::WorldColliders>()
             .init_resource::<dubrovka::DubrovkaMission>()
             .init_resource::<mobile::MobileInput>()
+            .init_resource::<pee::PeeVfxState>()
             .add_systems(
                 Startup,
                 (
@@ -47,6 +52,7 @@ impl Plugin for FolomkinGamePlugin {
                     orders::spawn_order_beacons,
                     shop::spawn_pyaterochka,
                     dubrovka::spawn_dubrovka_world,
+                    pee::spawn_pee_vfx,
                 )
                     .in_set(SetupSet::Environment),
             )
@@ -60,6 +66,7 @@ impl Plugin for FolomkinGamePlugin {
                     mobile::update_mobile_input,
                     mobile::adapt_base_ui_for_mobile,
                     tick_hunger_and_buffs,
+                    pee::update_pee,
                     dubrovka::update_dubrovka,
                     orders::update_orders,
                     shop::update_shop_interaction,
@@ -88,6 +95,9 @@ pub enum ActiveModal {
 pub struct ShiftState {
     pub money: i32,
     pub satiety: f32,
+    pub bladder: f32,
+    pub peeing: bool,
+    pub bladder_warned: bool,
     pub shift_rating: i32,
     pub shift_delivered: u32,
     pub shift_earned: i32,
@@ -105,6 +115,9 @@ impl Default for ShiftState {
         Self {
             money: START_MONEY,
             satiety: START_SATIETY,
+            bladder: 0.0,
+            peeing: false,
+            bladder_warned: false,
             shift_rating: 0,
             shift_delivered: 0,
             shift_earned: 0,
@@ -143,7 +156,7 @@ impl ShiftState {
         )
     }
 
-    /// Скорость перемещения с учётом бега (`Shift`), баффа цикория и слабости от голода.
+    /// Скорость перемещения с учётом бега (`Shift`), баффа цикория, голода и переполненного пузыря.
     pub fn move_speed(&self, running: bool) -> f32 {
         let mut speed = if running { SPRINT_SPEED } else { WALK_SPEED };
         if self.chicory_timer > 0.0 {
@@ -151,6 +164,9 @@ impl ShiftState {
         }
         if running && self.satiety < 10.0 {
             speed *= 0.8;
+        }
+        if self.bladder >= 90.0 {
+            speed *= 0.62;
         }
         speed
     }
@@ -207,6 +223,21 @@ fn tick_hunger_and_buffs(
     let speed = player_q.single().map(|m| m.speed).unwrap_or(0.0);
     let drain = shift.satiety_drain_per_sec(speed);
     shift.satiety = (shift.satiety - drain * dt).max(0.0);
+
+    if !shift.peeing {
+        let fill = if shift.chicory_timer > 0.0 {
+            BLADDER_FILL_CHICORY
+        } else {
+            BLADDER_FILL_BASE
+        };
+        shift.bladder = (shift.bladder + fill * dt).min(100.0);
+        if shift.bladder >= 85.0 && !shift.bladder_warned {
+            shift.bladder_warned = true;
+            shift.toast("Приспичило! Нажми [F] (или кнопку «Отлить»), иначе бег замедлится!");
+        } else if shift.bladder < 70.0 {
+            shift.bladder_warned = false;
+        }
+    }
 
     if shift.satiety <= 0.0 {
         if dubrovka.is_in_field() {

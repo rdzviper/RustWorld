@@ -32,6 +32,7 @@ pub enum PanelKind {
     DubrovkaEndingModal,
     MobileMenuBtn,
     MobileActionBtn,
+    MobilePeeBtn,
 }
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +54,7 @@ pub enum HudSlot {
     Rank,
     Money,
     SatietyText,
+    BladderText,
     BuffText,
     PromptText,
     ToastText,
@@ -68,11 +70,13 @@ pub enum HudSlot {
     EndingBody,
     EndingCredits,
     MobileActionText,
+    MobilePeeText,
 }
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub enum BarFill {
     Satiety,
+    Bladder,
     Politeness,
     RafikAnger,
 }
@@ -260,6 +264,38 @@ pub fn setup_gameplay_hud(mut commands: Commands, assets: Res<AssetServer>) {
                         ..default()
                     },
                     BackgroundColor(GREEN),
+                ));
+            });
+            // Мочевой пузырь (клавиша F / кнопка «Отлить» на телефоне)
+            p.spawn((
+                HudSlot::BladderText,
+                Text::new("Пузырь: 0% [F]"),
+                TextFont {
+                    font: font_bold.clone().into(),
+                    font_size: FontSize::Px(13.0),
+                    ..default()
+                },
+                TextColor(GOLD),
+            ));
+            p.spawn((
+                Node {
+                    width: percent(100.0),
+                    height: px(8.0),
+                    border_radius: BorderRadius::all(px(4.0)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.14)),
+            ))
+            .with_children(|bar| {
+                bar.spawn((
+                    BarFill::Bladder,
+                    Node {
+                        width: percent(0.0),
+                        height: percent(100.0),
+                        border_radius: BorderRadius::all(px(4.0)),
+                        ..default()
+                    },
+                    BackgroundColor(GOLD),
                 ));
             });
             // Бейдж баффа цикория
@@ -1084,8 +1120,44 @@ pub fn setup_gameplay_hud(mut commands: Commands, assets: Res<AssetServer>) {
                 HudSlot::MobileActionText,
                 Text::new("Действие"),
                 TextFont {
-                    font: font_bold.into(),
+                    font: font_bold.clone().into(),
                     font_size: FontSize::Px(17.0),
+                    ..default()
+                },
+                TextColor(Color::WHITE),
+            ));
+        });
+
+    commands
+        .spawn((
+            Name::new("MobilePeeButton"),
+            PanelKind::MobilePeeBtn,
+            Button,
+            Visibility::Hidden,
+            Node {
+                position_type: PositionType::Absolute,
+                right: px(16.0),
+                bottom: px(92.0),
+                min_width: px(110.0),
+                height: px(46.0),
+                padding: UiRect::axes(px(16.0), px(8.0)),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                border: UiRect::all(px(2.0)),
+                border_radius: BorderRadius::all(px(16.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.68, 0.50, 0.08, 0.90)),
+            BorderColor::all(GOLD),
+        ))
+        .observe(on_mobile_pee_click)
+        .with_children(|b| {
+            b.spawn((
+                HudSlot::MobilePeeText,
+                Text::new("Отлить"),
+                TextFont {
+                    font: font_bold.into(),
+                    font_size: FontSize::Px(15.0),
                     ..default()
                 },
                 TextColor(Color::WHITE),
@@ -1108,6 +1180,10 @@ fn on_mobile_menu_click(
 
 fn on_mobile_action_click(_activate: On<Activate>, mut mobile: ResMut<MobileInput>) {
     mobile.action_pressed = true;
+}
+
+fn on_mobile_pee_click(_activate: On<Activate>, mut mobile: ResMut<MobileInput>) {
+    mobile.pee_pressed = true;
 }
 
 fn on_buy_snack_click(
@@ -1311,6 +1387,9 @@ pub fn update_gameplay_hud(
             PanelKind::MobileActionBtn => {
                 show_hud && is_mob && shift.modal == ActiveModal::None && has_action
             }
+            PanelKind::MobilePeeBtn => {
+                show_hud && is_mob && shift.modal == ActiveModal::None
+            }
         };
         let v = if want {
             Visibility::Visible
@@ -1500,11 +1579,26 @@ pub fn update_gameplay_hud(
         GREEN
     };
 
+    let bladder_color = if shift.peeing {
+        GOLD
+    } else if shift.bladder >= 85.0 {
+        let pulse = (time.elapsed_secs() * 7.0).sin() > 0.0;
+        if pulse { RED } else { Color::srgb(1.0, 0.70, 0.16) }
+    } else if shift.bladder >= 55.0 {
+        GOLD
+    } else {
+        Color::srgb(0.56, 0.82, 0.96)
+    };
+
     for (fill, mut node, mut bg) in &mut bar_q {
         match fill {
             BarFill::Satiety => {
                 node.width = percent(shift.satiety.clamp(0.0, 100.0));
                 bg.0 = sat_color;
+            }
+            BarFill::Bladder => {
+                node.width = percent(shift.bladder.clamp(0.0, 100.0));
+                bg.0 = bladder_color;
             }
             BarFill::Politeness => {
                 node.width = percent(dubrovka.politeness.clamp(0, 100) as f32);
@@ -1602,12 +1696,18 @@ pub fn update_gameplay_hud(
             }
             HudSlot::Rating => {
                 if is_mob {
-                    font.font_size = FontSize::Px(if short_land { 12.0 } else { 13.0 });
+                    font.font_size = FontSize::Px(if short_land { 11.5 } else { 12.5 });
                     text.0 = format!(
-                        "★ {} (+{})  •  {} ₽  •  Сыт. {:.0}%",
-                        profile.total_rating, shift.shift_rating, shift.money, shift.satiety
+                        "★ {}  •  {} ₽  •  Сыт. {:.0}%  •  Пуз. {:.0}%",
+                        profile.total_rating, shift.money, shift.satiety, shift.bladder
                     );
-                    color.0 = if shift.satiety < 25.0 { sat_color } else { TEXT_MAIN };
+                    color.0 = if shift.satiety < 25.0 {
+                        sat_color
+                    } else if shift.bladder >= 85.0 {
+                        bladder_color
+                    } else {
+                        TEXT_MAIN
+                    };
                 } else {
                     font.font_size = FontSize::Px(17.0);
                     text.0 = format!(
@@ -1639,6 +1739,19 @@ pub fn update_gameplay_hud(
                 if !is_mob {
                     text.0 = format!("Сытость: {:.0}%", shift.satiety);
                     color.0 = sat_color;
+                }
+            }
+            HudSlot::BladderText => {
+                node.display = if is_mob { Display::None } else { Display::Flex };
+                if !is_mob {
+                    text.0 = if shift.peeing {
+                        format!("Пузырь: {:.0}% — ОТЛИВАЕШЬ [F]", shift.bladder)
+                    } else if shift.bladder >= 90.0 {
+                        format!("Пузырь: {:.0}% — ПРИСПИЧИЛО! [F]", shift.bladder)
+                    } else {
+                        format!("Пузырь: {:.0}% [F]", shift.bladder)
+                    };
+                    color.0 = bladder_color;
                 }
             }
             HudSlot::BuffText => {
@@ -1676,6 +1789,20 @@ pub fn update_gameplay_hud(
                         OrderStage::Deliver => "Сдать заказ".to_string(),
                     };
                 }
+            }
+            HudSlot::MobilePeeText => {
+                text.0 = if shift.peeing {
+                    "Хватит".to_string()
+                } else if shift.bladder >= 80.0 {
+                    format!("Отлить! {:.0}%", shift.bladder)
+                } else {
+                    "Отлить".to_string()
+                };
+                color.0 = if shift.bladder >= 85.0 && !shift.peeing {
+                    GOLD
+                } else {
+                    Color::WHITE
+                };
             }
             HudSlot::ToastText => {
                 font.font_size = FontSize::Px(if is_mob { 12.5 } else { 15.0 });

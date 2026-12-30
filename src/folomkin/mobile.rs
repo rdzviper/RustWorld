@@ -45,6 +45,8 @@ pub struct MobileInput {
     smoothed_stick: Vec2,
     /// Однокадровый импульс экранной кнопки действия (аналог `E`).
     pub action_pressed: bool,
+    /// Однокадровый импульс мобильной кнопки «Отлить» (аналог `F`).
+    pub pee_pressed: bool,
     last_logged_mode: Option<(bool, bool)>,
 }
 
@@ -64,6 +66,7 @@ impl Default for MobileInput {
             joystick_visible: false,
             smoothed_stick: Vec2::ZERO,
             action_pressed: false,
+            pee_pressed: false,
             last_logged_mode: None,
         }
     }
@@ -78,6 +81,15 @@ impl MobileInput {
     pub fn consume_action(&mut self) -> bool {
         if self.action_pressed {
             self.action_pressed = false;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn consume_pee(&mut self) -> bool {
+        if self.pee_pressed {
+            self.pee_pressed = false;
             true
         } else {
             false
@@ -307,6 +319,15 @@ pub fn update_mobile_input(
                     if action_visible && pos.x > vp.x - 180.0 && pos.y > vp.y - 105.0 {
                         continue;
                     }
+                    // Не захватываем джойстик при тапе по мобильной кнопке «Отлить».
+                    if mobile.is_mobile
+                        && shift.modal == ActiveModal::None
+                        && pos.x > vp.x - 145.0
+                        && pos.y > vp.y - 160.0
+                        && pos.y < vp.y - 80.0
+                    {
+                        continue;
+                    }
                     mobile.active_touch = Some(t.id());
                     mobile.origin = pos;
                     mobile.current = pos;
@@ -508,6 +529,7 @@ pub fn adapt_base_ui_for_mobile(
 /// Очищает однокадровые импульсы экранных кнопок в конце цепочки систем `FolomkinGamePlugin`.
 pub fn clear_mobile_pulses(mut mobile: ResMut<MobileInput>) {
     mobile.action_pressed = false;
+    mobile.pee_pressed = false;
 }
 
 #[cfg(test)]
