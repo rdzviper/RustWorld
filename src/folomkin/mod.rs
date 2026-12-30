@@ -265,7 +265,12 @@ fn tick_hunger_and_buffs(
             shift.modal = ActiveModal::GameOver;
             profile.record_shift(shift.shift_rating, shift.shift_delivered, shift.shift_earned);
             storage::save_profile(&profile);
-            storage::sync_leaderboard(&profile);
+            storage::sync_leaderboard(
+                &profile,
+                shift.shift_earned,
+                shift.shift_delivered,
+                shift.shift_rating,
+            );
         }
     }
 }

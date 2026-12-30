@@ -34,7 +34,6 @@ mod world;
 
 use bevy::asset::AssetMetaCheck;
 use bevy::prelude::*;
-#[cfg(not(target_arch = "wasm32"))]
 use bevy::window::WindowResolution;
 
 use audio::AudioPlugin;
@@ -56,12 +55,26 @@ fn main() {
     // game state, camera rig, HUD preference and time of day.
     let dev_opts = dev::parse_args();
     #[cfg(target_arch = "wasm32")]
-    let primary_window = Window {
-        title: WINDOW_TITLE.to_string(),
-        canvas: Some("#bevy".into()),
-        fit_canvas_to_parent: true,
-        prevent_default_event_handling: true,
-        ..default()
+    let primary_window = {
+        // На WQHD+ телефонах (DPR 3.5–4.0, например Xiaomi Mi 11 Pro) рендер в полном
+        // физическом разрешении переполняет VRAM WebGPU — ограничиваем scale factor до 1.5.
+        let mut resolution = WindowResolution::default();
+        if let Some(w) = web_sys::window() {
+            let dpr = w.device_pixel_ratio();
+            let css_w = w.inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(1200.0);
+            let css_h = w.inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(800.0);
+            if (css_w < 900.0 || css_h < 560.0) && dpr > 1.75 {
+                resolution = resolution.with_scale_factor_override(1.5);
+            }
+        }
+        Window {
+            title: WINDOW_TITLE.to_string(),
+            canvas: Some("#bevy".into()),
+            fit_canvas_to_parent: true,
+            prevent_default_event_handling: true,
+            resolution,
+            ..default()
+        }
     };
     #[cfg(not(target_arch = "wasm32"))]
     let primary_window = {

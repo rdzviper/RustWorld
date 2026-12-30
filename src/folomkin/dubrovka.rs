@@ -294,7 +294,12 @@ impl DubrovkaMission {
         profile.rare_mission_progress = 0;
         profile.record_shift(shift.shift_rating, shift.shift_delivered, shift.shift_earned);
         save_profile(profile);
-        sync_leaderboard(profile);
+        sync_leaderboard(
+            profile,
+            shift.shift_earned,
+            shift.shift_delivered,
+            shift.shift_rating,
+        );
         self.phase = DubrovkaPhase::Ending(ending);
         shift.modal = ActiveModal::RareEnding;
         info!("folomkin/dubrovka: ending -> {ending:?}");

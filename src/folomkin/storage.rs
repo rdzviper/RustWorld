@@ -208,6 +208,9 @@ mod web_bridge {
             total_earned: i32,
             total_delivered: u32,
             total_rating: i32,
+            shift_earned: i32,
+            shift_delivered: u32,
+            shift_rating: i32,
         );
 
         #[wasm_bindgen(js_namespace = window, js_name = __folomkinIsTyping)]
@@ -223,17 +226,25 @@ pub fn notify_screen(screen: &str) {
     let _ = screen;
 }
 
-/// Отправляет актуальные итоги смен на глобальный рейтинг (`folomkin.wiki/api/leaderboard`).
-pub fn sync_leaderboard(profile: &DostavistaProfile) {
+/// Отправляет актуальные итоги завершённой смены на глобальный рейтинг (`folomkin.wiki/api/leaderboard`).
+pub fn sync_leaderboard(
+    profile: &DostavistaProfile,
+    shift_earned: i32,
+    shift_delivered: u32,
+    shift_rating: i32,
+) {
     #[cfg(target_arch = "wasm32")]
     web_bridge::js_sync_score(
         profile.shifts_completed,
         profile.total_earned,
         profile.total_delivered,
         profile.total_rating,
+        shift_earned,
+        shift_delivered,
+        shift_rating,
     );
     #[cfg(not(target_arch = "wasm32"))]
-    let _ = profile;
+    let _ = (profile, shift_earned, shift_delivered, shift_rating);
 }
 
 /// True, если фокус сейчас в HTML-поле ввода имени (чтобы Bevy не перехватывал Enter/Space).

@@ -311,7 +311,12 @@ impl TeamleadMission {
             }
         }
         save_profile(profile);
-        sync_leaderboard(profile);
+        sync_leaderboard(
+            profile,
+            shift.shift_earned,
+            shift.shift_delivered,
+            shift.shift_rating,
+        );
         self.phase = TeamleadPhase::Ending(ending);
         shift.modal = ActiveModal::RareEnding;
         info!(

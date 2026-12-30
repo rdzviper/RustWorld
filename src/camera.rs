@@ -18,16 +18,18 @@
 //!   * Shift — бег
 
 use bevy::{
-    anti_alias::taa::TemporalAntiAliasing,
     camera::Exposure,
     core_pipeline::tonemapping::Tonemapping,
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll},
     light::AtmosphereEnvironmentMapLight,
-    pbr::{
-        AtmosphereSettings, ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel,
-    },
+    pbr::AtmosphereSettings,
     post_process::bloom::Bloom,
     prelude::*,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use bevy::{
+    anti_alias::taa::TemporalAntiAliasing,
+    pbr::{ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel},
 };
 
 use crate::config::*;
@@ -180,7 +182,7 @@ fn setup_camera(mut commands: Commands, opts: Res<DevOptions>, state: Res<State<
     let tf = Transform::from_translation(eye).looking_at(rig.focus, Vec3::Y);
     let fov = rig.fov_deg.to_radians();
 
-    commands.spawn((
+    let mut cam = commands.spawn((
         Name::new("MainCamera"),
         Camera3d::default(),
         Camera {
@@ -200,16 +202,22 @@ fn setup_camera(mut commands: Commands, opts: Res<DevOptions>, state: Res<State<
         Exposure::SUNLIGHT,
         Tonemapping::AgX,
         Bloom::NATURAL,
+        Msaa::Off,
+        tf,
+    ));
+    // SSAO (storage textures + depth/normal prepass) и TAA (motion vectors + history)
+    // ломают WebGPU-рендер в Safari, Firefox и мобильном Adreno 660 — оставляем только на native.
+    #[cfg(not(target_arch = "wasm32"))]
+    cam.insert((
         ScreenSpaceAmbientOcclusion {
             radius: 1.6,
-            // Medium (8 samples) is enough with TAA and saves GPU time.
             quality_level: ScreenSpaceAmbientOcclusionQualityLevel::Medium,
             ..default()
         },
-        Msaa::Off,
         TemporalAntiAliasing::default(),
-        tf,
     ));
+    #[cfg(target_arch = "wasm32")]
+    let _ = &mut cam;
 
     commands.insert_resource(rig);
 }
