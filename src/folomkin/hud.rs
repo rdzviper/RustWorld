@@ -1,5 +1,6 @@
 //! HUD, навигатор, меню «Пятёрочки» и экран Game Over для «Folomkin Life».
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::text::FontSize;
 use bevy::ui_widgets::{Activate, Button};
@@ -1343,6 +1344,15 @@ pub fn handle_gameover_keys(
     }
 }
 
+/// Группировка ресурсов редких миссий в `SystemParam`, чтобы `update_gameplay_hud`
+/// не упиралась в лимит 16 параметров систем Bevy.
+#[derive(SystemParam)]
+pub struct RareHudCtx<'w> {
+    hub: Res<'w, RareMissionHub>,
+    dubrovka: Res<'w, DubrovkaMission>,
+    teamlead: Res<'w, TeamleadMission>,
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn update_gameplay_hud(
     time: Res<Time>,
@@ -1351,9 +1361,7 @@ pub fn update_gameplay_hud(
     shift: Res<ShiftState>,
     profile: Res<DostavistaProfile>,
     orders: Res<ActiveOrder>,
-    hub: Res<RareMissionHub>,
-    dubrovka: Res<DubrovkaMission>,
-    teamlead: Res<TeamleadMission>,
+    rare: RareHudCtx,
     mobile: Res<MobileInput>,
     player_q: Query<&Transform, With<Player>>,
     cam_q: Query<&Transform, (With<Camera3d>, Without<Player>)>,
@@ -1388,6 +1396,9 @@ pub fn update_gameplay_hud(
         ),
     >,
 ) {
+    let hub = &rare.hub;
+    let dubrovka = &rare.dubrovka;
+    let teamlead = &rare.teamlead;
     let playing = *state.get() == GameState::Playing;
     let show_hud = playing && !prefs.hidden && !shift.is_terminal();
     let is_mob = mobile.is_mobile;

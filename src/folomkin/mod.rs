@@ -72,19 +72,25 @@ impl Plugin for FolomkinGamePlugin {
             .add_systems(
                 Update,
                 (
-                    mobile::update_mobile_input,
-                    mobile::adapt_base_ui_for_mobile,
-                    tick_hunger_and_buffs,
-                    pee::update_pee,
-                    update_rare_mission_hub,
-                    dubrovka::update_dubrovka,
-                    teamlead::update_teamlead,
-                    orders::update_orders,
-                    shop::update_shop_interaction,
-                    hud::update_gameplay_hud,
-                    hud::handle_gameover_keys,
-                    sync_web_overlay_state,
-                    mobile::clear_mobile_pulses,
+                    (
+                        mobile::update_mobile_input,
+                        mobile::adapt_base_ui_for_mobile,
+                        tick_hunger_and_buffs,
+                        pee::update_pee,
+                        update_rare_mission_hub,
+                        dubrovka::update_dubrovka,
+                        teamlead::update_teamlead,
+                    )
+                        .chain(),
+                    (
+                        orders::update_orders,
+                        shop::update_shop_interaction,
+                        hud::update_gameplay_hud,
+                        hud::handle_gameover_keys,
+                        sync_web_overlay_state,
+                        mobile::clear_mobile_pulses,
+                    )
+                        .chain(),
                 )
                     .chain(),
             );
