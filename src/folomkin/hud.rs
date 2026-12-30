@@ -5,19 +5,19 @@ use bevy::text::FontSize;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::camera::ThirdPersonRig;
+use crate::env::lighting::DayCycle;
 use crate::player::Player;
 use crate::state::GameState;
 use crate::ui::HudPrefs;
 
-use super::dubrovka::{
-    DIALOG_NODES, DubrovkaEnding, DubrovkaMission, DubrovkaPhase, FailReason,
-    RARE_MISSION_THRESHOLD, VICTORY_BONUS_RATING, VICTORY_BONUS_RUB,
-};
+use super::dubrovka::{DubrovkaMission, DubrovkaPhase};
 use super::mobile::MobileInput;
 use super::orders::{ActiveOrder, OrderStage, OrderTier};
+use super::rare_missions::{RARE_MISSION_THRESHOLD, RareMissionHub, RareMissionKind};
 use super::shop::{SHOP_ENTRANCE, SNACKS, buy_snack};
 use super::storage::{DostavistaProfile, is_typing_in_ui};
-use super::{ActiveModal, ShiftState, restart_shift};
+use super::teamlead::{TeamleadMission, TeamleadPhase};
+use super::{ActiveModal, ShiftState, restart_shift, start_offered_rare_mission};
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub enum PanelKind {
@@ -60,6 +60,8 @@ pub enum HudSlot {
     ToastText,
     ShopBalance,
     GameOverStats,
+    BannerTitle,
+    BannerSubtitle,
     DialogSpeaker,
     DialogBody,
     DialogReaction,
@@ -684,10 +686,11 @@ pub fn setup_gameplay_hud(mut commands: Commands, assets: Res<AssetServer>) {
             BackgroundColor(Color::srgba(0.11, 0.22, 0.48, 0.92)),
             BorderColor::all(GOLD),
         ))
-        .observe(on_start_dubrovka_click)
+        .observe(on_start_rare_click)
         .with_children(|b| {
             b.spawn((
-                Text::new("★ [M] РЕДКАЯ МИССИЯ: ТЦ «Дубровка»"),
+                HudSlot::BannerTitle,
+                Text::new("★ [M] РЕДКАЯ МИССИЯ"),
                 TextFont {
                     font: font_bold.clone().into(),
                     font_size: FontSize::Px(15.0),
@@ -696,7 +699,8 @@ pub fn setup_gameplay_hud(mut commands: Commands, assets: Res<AssetServer>) {
                 TextColor(GOLD),
             ));
             b.spawn((
-                Text::new("Кликни или жми M — возврат без камер"),
+                HudSlot::BannerSubtitle,
+                Text::new("Кликни или жми M"),
                 TextFont {
                     font: font_reg.clone().into(),
                     font_size: FontSize::Px(12.0),
@@ -1204,26 +1208,45 @@ fn on_close_shop_click(_activate: On<Activate>, mut shift: ResMut<ShiftState>) {
     }
 }
 
-fn on_start_dubrovka_click(
+#[allow(clippy::too_many_arguments)]
+fn on_start_rare_click(
     _activate: On<Activate>,
+    mut hub: ResMut<RareMissionHub>,
     mut shift: ResMut<ShiftState>,
     mut profile: ResMut<DostavistaProfile>,
-    mut mission: ResMut<DubrovkaMission>,
+    mut dubrovka: ResMut<DubrovkaMission>,
+    mut teamlead: ResMut<TeamleadMission>,
 ) {
-    if mission.phase == DubrovkaPhase::Available && shift.modal == ActiveModal::None {
-        mission.start(&mut shift, &mut profile);
-    }
+    start_offered_rare_mission(
+        &mut hub,
+        &mut shift,
+        &mut profile,
+        &mut dubrovka,
+        &mut teamlead,
+    );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn on_dialog_choice_click(
     activate: On<Activate>,
     buttons: Query<&DialogChoiceBtn>,
+    hub: Res<RareMissionHub>,
+    mut day_cycle: ResMut<DayCycle>,
     mut shift: ResMut<ShiftState>,
     mut profile: ResMut<DostavistaProfile>,
-    mut mission: ResMut<DubrovkaMission>,
+    mut dubrovka: ResMut<DubrovkaMission>,
+    mut teamlead: ResMut<TeamleadMission>,
 ) {
     if let Ok(btn) = buttons.get(activate.entity) {
-        mission.choose_dialog(btn.0, &mut shift, &mut profile);
+        match hub.active {
+            Some(RareMissionKind::Dubrovka) => {
+                dubrovka.choose_dialog(btn.0, &mut shift, &mut profile);
+            }
+            Some(RareMissionKind::Teamlead) => {
+                teamlead.choose_dialog(btn.0, &mut shift, &mut profile, Some(&mut day_cycle));
+            }
+            None => {}
+        }
     }
 }
 
@@ -1233,7 +1256,10 @@ fn on_restart_click(
     mut shift: ResMut<ShiftState>,
     profile: Res<DostavistaProfile>,
     mut orders: ResMut<ActiveOrder>,
+    mut hub: ResMut<RareMissionHub>,
     mut dubrovka: ResMut<DubrovkaMission>,
+    mut teamlead: ResMut<TeamleadMission>,
+    mut day_cycle: ResMut<DayCycle>,
     mut player_q: Query<&mut Transform, With<Player>>,
     mut tp: ResMut<ThirdPersonRig>,
 ) {
@@ -1242,7 +1268,10 @@ fn on_restart_click(
             &mut shift,
             &profile,
             &mut orders,
+            &mut hub,
             &mut dubrovka,
+            &mut teamlead,
+            &mut day_cycle,
             &mut player_q,
             &mut tp,
         );
@@ -1255,7 +1284,10 @@ fn on_return_menu_click(
     mut shift: ResMut<ShiftState>,
     profile: Res<DostavistaProfile>,
     mut orders: ResMut<ActiveOrder>,
+    mut hub: ResMut<RareMissionHub>,
     mut dubrovka: ResMut<DubrovkaMission>,
+    mut teamlead: ResMut<TeamleadMission>,
+    mut day_cycle: ResMut<DayCycle>,
     mut player_q: Query<&mut Transform, With<Player>>,
     mut tp: ResMut<ThirdPersonRig>,
     mut next: ResMut<NextState<GameState>>,
@@ -1265,7 +1297,10 @@ fn on_return_menu_click(
             &mut shift,
             &profile,
             &mut orders,
+            &mut hub,
             &mut dubrovka,
+            &mut teamlead,
+            &mut day_cycle,
             &mut player_q,
             &mut tp,
         );
@@ -1280,7 +1315,10 @@ pub fn handle_gameover_keys(
     mut shift: ResMut<ShiftState>,
     profile: Res<DostavistaProfile>,
     mut orders: ResMut<ActiveOrder>,
+    mut hub: ResMut<RareMissionHub>,
     mut dubrovka: ResMut<DubrovkaMission>,
+    mut teamlead: ResMut<TeamleadMission>,
+    mut day_cycle: ResMut<DayCycle>,
     mut player_q: Query<&mut Transform, With<Player>>,
     mut tp: ResMut<ThirdPersonRig>,
 ) {
@@ -1295,7 +1333,10 @@ pub fn handle_gameover_keys(
             &mut shift,
             &profile,
             &mut orders,
+            &mut hub,
             &mut dubrovka,
+            &mut teamlead,
+            &mut day_cycle,
             &mut player_q,
             &mut tp,
         );
@@ -1310,7 +1351,9 @@ pub fn update_gameplay_hud(
     shift: Res<ShiftState>,
     profile: Res<DostavistaProfile>,
     orders: Res<ActiveOrder>,
+    hub: Res<RareMissionHub>,
     dubrovka: Res<DubrovkaMission>,
+    teamlead: Res<TeamleadMission>,
     mobile: Res<MobileInput>,
     player_q: Query<&Transform, With<Player>>,
     cam_q: Query<&Transform, (With<Camera3d>, Without<Player>)>,
@@ -1350,18 +1393,19 @@ pub fn update_gameplay_hud(
     let is_mob = mobile.is_mobile;
     let is_port = mobile.is_portrait;
     let short_land = is_mob && !is_port;
-    let has_action = shift.near_shop || shift.near_order || dubrovka.near_pavilion.is_some();
+    let has_action = shift.near_shop
+        || shift.near_order
+        || dubrovka.near_pavilion.is_some()
+        || teamlead.near_home;
 
     for (kind, mut vis) in &mut panels_q {
         let want = match kind {
-            PanelKind::GameplayHud => show_hud && shift.modal != ActiveModal::DubrovkaDialog,
+            PanelKind::GameplayHud => show_hud && shift.modal != ActiveModal::RareDialog,
             PanelKind::BuffBadge => {
-                show_hud && shift.modal != ActiveModal::DubrovkaDialog && shift.chicory_timer > 0.0
+                show_hud && shift.modal != ActiveModal::RareDialog && shift.chicory_timer > 0.0
             }
             PanelKind::DubrovkaBanner => {
-                show_hud
-                    && shift.modal == ActiveModal::None
-                    && dubrovka.phase == DubrovkaPhase::Available
+                show_hud && shift.modal == ActiveModal::None && hub.offered.is_some()
             }
             PanelKind::PromptBox => {
                 show_hud && !is_mob && shift.modal == ActiveModal::None && has_action
@@ -1369,18 +1413,14 @@ pub fn update_gameplay_hud(
             PanelKind::ToastBox => {
                 playing
                     && !shift.is_terminal()
-                    && shift.modal != ActiveModal::DubrovkaDialog
+                    && shift.modal != ActiveModal::RareDialog
                     && shift.toast_timer > 0.0
                     && !shift.toast_text.is_empty()
             }
             PanelKind::ShopModal => playing && shift.modal == ActiveModal::Shop,
             PanelKind::GameOverModal => playing && shift.modal == ActiveModal::GameOver,
-            PanelKind::DubrovkaDialogModal => {
-                playing && shift.modal == ActiveModal::DubrovkaDialog
-            }
-            PanelKind::DubrovkaEndingModal => {
-                playing && shift.modal == ActiveModal::DubrovkaEnding
-            }
+            PanelKind::DubrovkaDialogModal => playing && shift.modal == ActiveModal::RareDialog,
+            PanelKind::DubrovkaEndingModal => playing && shift.modal == ActiveModal::RareEnding,
             PanelKind::MobileMenuBtn => {
                 show_hud && is_mob && shift.modal == ActiveModal::None
             }
@@ -1510,12 +1550,21 @@ pub fn update_gameplay_hud(
         }
     }
 
-    let active_dialog_node = match dubrovka.phase {
-        DubrovkaPhase::Dialog(idx) => DIALOG_NODES.get(idx),
-        _ => None,
+    let active_dialog_view = match hub.active {
+        Some(RareMissionKind::Dubrovka) => dubrovka.dialog_view(),
+        Some(RareMissionKind::Teamlead) => teamlead.dialog_view(),
+        None => None,
     };
+    let active_ending_view = match hub.active {
+        Some(RareMissionKind::Dubrovka) => dubrovka.ending_view(&shift, &profile),
+        Some(RareMissionKind::Teamlead) => teamlead.ending_view(&shift, &profile),
+        None => None,
+    };
+
     for (btn, mut node, mut vis) in &mut choice_btns_q {
-        let show = active_dialog_node.is_some_and(|n| btn.0 < n.choices.len());
+        let show = active_dialog_view
+            .as_ref()
+            .is_some_and(|v| btn.0 < v.choices.len());
         let want_display = if show { Display::Flex } else { Display::None };
         if node.display != want_display {
             node.display = want_display;
@@ -1564,16 +1613,18 @@ pub fn update_gameplay_hud(
     } else {
         GREEN
     };
-    let polite_color = if dubrovka.politeness >= 60 {
+    let left_val = active_dialog_view.as_ref().map(|v| v.left_val).unwrap_or(50);
+    let right_val = active_dialog_view.as_ref().map(|v| v.right_val).unwrap_or(50);
+    let polite_color = if left_val >= 60 {
         GREEN
-    } else if dubrovka.politeness >= 35 {
+    } else if left_val >= 35 {
         GOLD
     } else {
         RED
     };
-    let anger_color = if dubrovka.rafik_anger >= 75 {
+    let anger_color = if right_val >= 75 {
         RED
-    } else if dubrovka.rafik_anger >= 45 {
+    } else if right_val >= 45 {
         Color::srgb(1.0, 0.58, 0.16)
     } else {
         GREEN
@@ -1601,11 +1652,11 @@ pub fn update_gameplay_hud(
                 bg.0 = bladder_color;
             }
             BarFill::Politeness => {
-                node.width = percent(dubrovka.politeness.clamp(0, 100) as f32);
+                node.width = percent(left_val.clamp(0, 100) as f32);
                 bg.0 = polite_color;
             }
             BarFill::RafikAnger => {
-                node.width = percent(dubrovka.rafik_anger.clamp(0, 100) as f32);
+                node.width = percent(right_val.clamp(0, 100) as f32);
                 bg.0 = anger_color;
             }
         }
@@ -1615,6 +1666,18 @@ pub fn update_gameplay_hud(
         match slot {
             HudSlot::OrderLine => {
                 font.font_size = FontSize::Px(if is_mob { 12.5 } else { 17.0 });
+                if teamlead.phase == TeamleadPhase::RunHome {
+                    let delta = teamlead.home_pos - player_xz;
+                    let dist = delta.length().round() as i32;
+                    let arrow = compass_arrow(cam_fwd, cam_right, delta);
+                    let timer = fmt_timer(teamlead.curfew_left);
+                    text.0 = if is_mob {
+                        format!("{arrow} ★ ДОМ ({dist} м) · до темноты {timer}")
+                    } else {
+                        format!("{arrow} ★ ДОМОЙ ДО ТЕМНОТЫ ({dist} м) · осталось {timer}")
+                    };
+                    color.0 = if teamlead.curfew_left < 15.0 { RED } else { GOLD };
+                } else {
                 match dubrovka.phase {
                     DubrovkaPhase::GoToMall => {
                         let delta = dubrovka.mall_pos - player_xz;
@@ -1678,6 +1741,7 @@ pub fn update_gameplay_hud(
                             color.0 = TEXT_SOFT;
                         }
                     }
+                }
                 }
             }
             HudSlot::ShopLine => {
@@ -1763,7 +1827,9 @@ pub fn update_gameplay_hud(
                 };
             }
             HudSlot::PromptText => {
-                if let Some(pav_idx) = dubrovka.near_pavilion
+                if teamlead.near_home {
+                    text.0 = "[E] Зайти домой в панельку (успел до темноты!)".to_string();
+                } else if let Some(pav_idx) = dubrovka.near_pavilion
                     && let Some(pav) = dubrovka.pavilions.get(pav_idx)
                 {
                     text.0 = format!("[E] Зайти в павильон ({})", pav.label);
@@ -1777,7 +1843,9 @@ pub fn update_gameplay_hud(
                 }
             }
             HudSlot::MobileActionText => {
-                if let Some(pav_idx) = dubrovka.near_pavilion
+                if teamlead.near_home {
+                    text.0 = "Зайти домой".to_string();
+                } else if let Some(pav_idx) = dubrovka.near_pavilion
                     && let Some(pav) = dubrovka.pavilions.get(pav_idx)
                 {
                     text.0 = format!("Зайти: {}", pav.label);
@@ -1855,6 +1923,16 @@ pub fn update_gameplay_hud(
                     );
                 }
             }
+            HudSlot::BannerTitle => {
+                if let Some(kind) = hub.offered {
+                    text.0 = kind.banner_title().to_string();
+                }
+            }
+            HudSlot::BannerSubtitle => {
+                if let Some(kind) = hub.offered {
+                    text.0 = kind.banner_subtitle().to_string();
+                }
+            }
             HudSlot::DialogSpeaker => {
                 font.font_size = FontSize::Px(if short_land {
                     14.0
@@ -1863,8 +1941,8 @@ pub fn update_gameplay_hud(
                 } else {
                     19.0
                 });
-                if let Some(node) = active_dialog_node {
-                    text.0 = node.speaker.to_string();
+                if let Some(v) = &active_dialog_view {
+                    text.0 = v.speaker.to_string();
                 }
             }
             HudSlot::DialogBody => {
@@ -1875,13 +1953,17 @@ pub fn update_gameplay_hud(
                 } else {
                     15.0
                 });
-                if let Some(node) = active_dialog_node {
-                    text.0 = node.text.to_string();
+                if let Some(v) = &active_dialog_view {
+                    text.0 = v.body.to_string();
                 }
             }
             HudSlot::DialogReaction => {
                 font.font_size = FontSize::Px(if is_mob { 11.5 } else { 13.0 });
-                if dubrovka.last_reaction.is_empty() {
+                let reaction = active_dialog_view
+                    .as_ref()
+                    .map(|v| v.reaction.as_str())
+                    .unwrap_or("");
+                if reaction.is_empty() {
                     text.0 = if is_mob {
                         "Выбери реплику касанием".to_string()
                     } else {
@@ -1889,18 +1971,22 @@ pub fn update_gameplay_hud(
                     };
                     color.0 = TEXT_SOFT;
                 } else {
-                    text.0 = dubrovka.last_reaction.clone();
+                    text.0 = reaction.to_string();
                     color.0 = GOLD;
                 }
             }
             HudSlot::DialogPolitenessText => {
                 font.font_size = FontSize::Px(if is_mob { 11.5 } else { 13.0 });
-                text.0 = format!("Вежливость: {}%", dubrovka.politeness);
+                if let Some(v) = &active_dialog_view {
+                    text.0 = format!("{}: {}%", v.left_label, v.left_val);
+                }
                 color.0 = polite_color;
             }
             HudSlot::DialogAngerText => {
                 font.font_size = FontSize::Px(if is_mob { 11.5 } else { 13.0 });
-                text.0 = format!("Гнев Рафика: {}%", dubrovka.rafik_anger);
+                if let Some(v) = &active_dialog_view {
+                    text.0 = format!("{}: {}%", v.right_label, v.right_val);
+                }
                 color.0 = anger_color;
             }
             HudSlot::DialogChoiceText(idx) => {
@@ -1911,13 +1997,13 @@ pub fn update_gameplay_hud(
                 } else {
                     14.0
                 });
-                if let Some(node) = active_dialog_node
-                    && let Some(choice) = node.choices.get(*idx)
+                if let Some(v) = &active_dialog_view
+                    && let Some(label) = v.choices.get(*idx)
                 {
                     text.0 = if is_mob {
-                        choice.label.to_string()
+                        (*label).to_string()
                     } else {
-                        format!("[{}] {}", idx + 1, choice.label)
+                        format!("[{}] {}", idx + 1, label)
                     };
                 }
             }
@@ -1929,25 +2015,15 @@ pub fn update_gameplay_hud(
                 } else {
                     28.0
                 });
-                if let DubrovkaPhase::Ending(ending) = dubrovka.phase {
-                    match ending {
-                        DubrovkaEnding::Victory => {
-                            text.0 = "РЕДКАЯ МИССИЯ ВЫПОЛНЕНА · ТЦ «ДУБРОВКА»".to_string();
-                            color.0 = GOLD;
-                        }
-                        DubrovkaEnding::Failure(FailReason::RafikExploded) => {
-                            text.0 = "СМЕНА ЗАВЕРШЕНА · РАФИК ВЗОРВАЛСЯ".to_string();
-                            color.0 = RED;
-                        }
-                        DubrovkaEnding::Failure(FailReason::Fled) => {
-                            text.0 = "СМЕНА ЗАВЕРШЕНА · ДАЛ ДЁРУ".to_string();
-                            color.0 = RED;
-                        }
-                        DubrovkaEnding::Failure(FailReason::Starved) => {
-                            text.0 = "СМЕНА ЗАВЕРШЕНА · СИЛЫ ЗАКОНЧИЛИСЬ".to_string();
-                            color.0 = CYAN;
-                        }
-                    }
+                if let Some(v) = &active_ending_view {
+                    text.0 = v.title.to_string();
+                    color.0 = if v.is_victory {
+                        GOLD
+                    } else if v.is_neutral {
+                        CYAN
+                    } else {
+                        RED
+                    };
                 }
             }
             HudSlot::EndingBody => {
@@ -1958,54 +2034,15 @@ pub fn update_gameplay_hud(
                 } else {
                     14.5
                 });
-                if let DubrovkaPhase::Ending(ending) = dubrovka.phase {
-                    let story = match ending {
-                        DubrovkaEnding::Victory => format!(
-                            "Рафик выдохнул, признал, что ты пришёл «как настоящий мужик — без камер»,\n\
-                             и велел Гюзель закрыть возврат и выдать тебе премию!\n\n\
-                             Отзыв в Достависте (★★★★★ 5.0):\n\
-                             «Вежливый, стрессоустойчивый курьер. Привёз возврат лично в ТЦ „Дубровка“,\n\
-                             достойно выдержал разговор по понятиям. Премиальный сервис!»\n\n\
-                             Награда за редкую миссию: +{VICTORY_BONUS_RUB} ₽ · +{VICTORY_BONUS_RATING} рейтинга Достависты"
-                        ),
-                        DubrovkaEnding::Failure(FailReason::RafikExploded) => {
-                            "Терпения не хватило — Рафик перешёл на ультразвук, накричал на всю Дубровку\n\
-                             и пожаловался в поддержку Достависты. Возврат пришлось оставить на прилавке.\n\n\
-                             Отзыв в Достависте (★☆☆☆☆ 1.0):\n\
-                             «Дерзкий курьер, пререкался по телефону, подставил всех наших братьев и сестёр!\n\
-                             Больше не вызывайте его в ТЦ „Дубровка“!»"
-                                .to_string()
-                        }
-                        DubrovkaEnding::Failure(FailReason::Fled) => {
-                            "Ты решил не испытывать судьбу и технично дал дёру из ТЦ «Дубровка» до метро,\n\
-                             пока Рафик раскручивал разговор по понятиям. Возврат остался незакрытым.\n\n\
-                             Отзыв в Достависте (★☆☆☆☆ 1.0):\n\
-                             «Курьер бросил трубку и убежал из павильона. В ТЦ больше не пускать!»"
-                                .to_string()
-                        }
-                        DubrovkaEnding::Failure(FailReason::Starved) => {
-                            "Сытость упала до нуля прямо на пути к павильону Рафика!\n\
-                             Надо было заскочить в «Пятёрочку» за кружкой цикория и булочкой перед походом.\n\n\
-                             Отзыв в Достависте (★☆☆☆☆ 1.0):\n\
-                             «Курьер не дошёл до павильона — сказал, что сел и Samsung S8+, и сам курьер.»"
-                                .to_string()
-                        }
-                    };
-                    text.0 = format!(
-                        "{story}\n\n\
-                         За смену: {} зак. · {} ₽ · +{} рейт.\n\
-                         Всего в рейтинге: {} смен · {} ₽ ({})",
-                        shift.shift_delivered,
-                        shift.shift_earned,
-                        shift.shift_rating,
-                        profile.shifts_completed,
-                        profile.total_earned,
-                        profile.rank(),
-                    );
+                if let Some(v) = &active_ending_view {
+                    text.0 = v.body.clone();
                 }
             }
             HudSlot::EndingCredits => {
                 font.font_size = FontSize::Px(if is_mob { 10.5 } else { 12.5 });
+                if let Some(v) = &active_ending_view {
+                    text.0 = v.credits.to_string();
+                }
             }
         }
     }

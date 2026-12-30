@@ -9,13 +9,16 @@ pub mod hud;
 pub mod mobile;
 pub mod orders;
 pub mod pee;
+pub mod rare_missions;
 pub mod shop;
 pub mod storage;
+pub mod teamlead;
 
 use bevy::prelude::*;
 
 use crate::camera::ThirdPersonRig;
 use crate::config::SetupSet;
+use crate::env::lighting::DayCycle;
 use crate::island::{CITY_X, CITY_Z};
 use crate::player::{Player, PlayerMovement};
 use crate::state::GameState;
@@ -37,11 +40,16 @@ pub struct FolomkinGamePlugin;
 
 impl Plugin for FolomkinGamePlugin {
     fn build(&self, app: &mut App) {
+        let profile = storage::load_profile();
+        let mut rare_hub = rare_missions::RareMissionHub::default();
+        rare_hub.reset(&profile);
         app.insert_resource(ShiftState::default())
-            .insert_resource(storage::load_profile())
+            .insert_resource(profile)
+            .insert_resource(rare_hub)
             .init_resource::<orders::ActiveOrder>()
             .init_resource::<collisions::WorldColliders>()
             .init_resource::<dubrovka::DubrovkaMission>()
+            .init_resource::<teamlead::TeamleadMission>()
             .init_resource::<mobile::MobileInput>()
             .init_resource::<pee::PeeVfxState>()
             .add_systems(
@@ -52,6 +60,7 @@ impl Plugin for FolomkinGamePlugin {
                     orders::spawn_order_beacons,
                     shop::spawn_pyaterochka,
                     dubrovka::spawn_dubrovka_world,
+                    teamlead::spawn_teamlead_world,
                     pee::spawn_pee_vfx,
                 )
                     .in_set(SetupSet::Environment),
@@ -67,7 +76,9 @@ impl Plugin for FolomkinGamePlugin {
                     mobile::adapt_base_ui_for_mobile,
                     tick_hunger_and_buffs,
                     pee::update_pee,
+                    update_rare_mission_hub,
                     dubrovka::update_dubrovka,
+                    teamlead::update_teamlead,
                     orders::update_orders,
                     shop::update_shop_interaction,
                     hud::update_gameplay_hud,
@@ -86,8 +97,8 @@ pub enum ActiveModal {
     #[default]
     None,
     Shop,
-    DubrovkaDialog,
-    DubrovkaEnding,
+    RareDialog,
+    RareEnding,
     GameOver,
 }
 
@@ -150,10 +161,7 @@ impl ShiftState {
     }
 
     pub fn is_terminal(&self) -> bool {
-        matches!(
-            self.modal,
-            ActiveModal::GameOver | ActiveModal::DubrovkaEnding
-        )
+        matches!(self.modal, ActiveModal::GameOver | ActiveModal::RareEnding)
     }
 
     /// Скорость перемещения с учётом бега (`Shift`), баффа цикория, голода и переполненного пузыря.
@@ -194,12 +202,15 @@ impl ShiftState {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn tick_hunger_and_buffs(
     time: Res<Time>,
     state: Res<State<GameState>>,
+    mut day_cycle: ResMut<DayCycle>,
     mut shift: ResMut<ShiftState>,
     mut profile: ResMut<storage::DostavistaProfile>,
     mut dubrovka: ResMut<dubrovka::DubrovkaMission>,
+    mut teamlead: ResMut<teamlead::TeamleadMission>,
     player_q: Query<&PlayerMovement, With<Player>>,
 ) {
     let dt = time.delta_secs().min(0.1);
@@ -242,12 +253,64 @@ fn tick_hunger_and_buffs(
     if shift.satiety <= 0.0 {
         if dubrovka.is_in_field() {
             dubrovka.trigger_starved(&mut shift, &mut profile);
+        } else if teamlead.is_in_field() {
+            teamlead.trigger_starved(&mut shift, &mut profile, Some(&mut day_cycle));
         } else {
             shift.modal = ActiveModal::GameOver;
             profile.record_shift(shift.shift_rating, shift.shift_delivered, shift.shift_earned);
             storage::save_profile(&profile);
             storage::sync_leaderboard(&profile);
         }
+    }
+}
+
+/// Запускает предложенную редкую миссию из пула (клавиша `[M]` или клик по баннеру).
+pub fn start_offered_rare_mission(
+    hub: &mut rare_missions::RareMissionHub,
+    shift: &mut ShiftState,
+    profile: &mut storage::DostavistaProfile,
+    dubrovka: &mut dubrovka::DubrovkaMission,
+    teamlead: &mut teamlead::TeamleadMission,
+) {
+    if shift.modal != ActiveModal::None || hub.active.is_some() {
+        return;
+    }
+    let Some(kind) = hub.offered.take() else {
+        return;
+    };
+    hub.active = Some(kind);
+    match kind {
+        rare_missions::RareMissionKind::Dubrovka => dubrovka.start(shift, profile),
+        rare_missions::RareMissionKind::Teamlead => teamlead.start(shift, profile),
+    }
+}
+
+fn update_rare_mission_hub(
+    keys: Res<ButtonInput<KeyCode>>,
+    state: Res<State<GameState>>,
+    mut hub: ResMut<rare_missions::RareMissionHub>,
+    mut shift: ResMut<ShiftState>,
+    mut profile: ResMut<storage::DostavistaProfile>,
+    mut dubrovka: ResMut<dubrovka::DubrovkaMission>,
+    mut teamlead: ResMut<teamlead::TeamleadMission>,
+) {
+    if *state.get() != GameState::Playing {
+        return;
+    }
+    if let Some(kind) = hub.maybe_offer(&profile) {
+        shift.toast(kind.toast_unlocked());
+    }
+    if hub.offered.is_some()
+        && shift.modal == ActiveModal::None
+        && keys.just_pressed(KeyCode::KeyM)
+    {
+        start_offered_rare_mission(
+            &mut hub,
+            &mut shift,
+            &mut profile,
+            &mut dubrovka,
+            &mut teamlead,
+        );
     }
 }
 
@@ -270,19 +333,25 @@ fn sync_web_overlay_state(
     }
 }
 
-/// Полный перезапуск смены после Game Over или финала «ТЦ Дубровка».
+/// Полный перезапуск смены после окончания смены или редкой миссии.
+#[allow(clippy::too_many_arguments)]
 pub fn restart_shift(
     shift: &mut ShiftState,
     profile: &storage::DostavistaProfile,
     orders: &mut orders::ActiveOrder,
+    hub: &mut rare_missions::RareMissionHub,
     dubrovka: &mut dubrovka::DubrovkaMission,
+    teamlead: &mut teamlead::TeamleadMission,
+    day_cycle: &mut DayCycle,
     player_q: &mut Query<&mut Transform, With<Player>>,
     tp: &mut ThirdPersonRig,
 ) {
     shift.reset();
     orders.current = None;
     orders.respawn_timer = 1.0;
-    dubrovka.reset(profile);
+    dubrovka.reset();
+    teamlead.reset(Some(day_cycle));
+    hub.reset(profile);
     if let Ok(mut tf) = player_q.single_mut() {
         tf.translation = Vec3::new(CITY_X, 0.0, CITY_Z + 20.0);
         tf.rotation = Quat::from_rotation_y(std::f32::consts::PI);

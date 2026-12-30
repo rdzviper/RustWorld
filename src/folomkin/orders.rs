@@ -9,8 +9,8 @@ use crate::player::Player;
 use crate::state::GameState;
 use crate::util::rng::Rng;
 
-use super::dubrovka::DubrovkaMission;
 use super::mobile::MobileInput;
+use super::rare_missions::RareMissionHub;
 use super::storage::{DostavistaProfile, save_profile};
 use super::{ActiveModal, ShiftState};
 
@@ -267,7 +267,7 @@ pub fn update_orders(
     mut shift: ResMut<ShiftState>,
     mut profile: ResMut<DostavistaProfile>,
     mut orders: ResMut<ActiveOrder>,
-    dubrovka: Res<DubrovkaMission>,
+    rare: Res<RareMissionHub>,
     mut mobile: ResMut<MobileInput>,
     beacon_mats: Res<OrderBeaconMaterials>,
     player_q: Query<&Transform, With<Player>>,
@@ -291,7 +291,7 @@ pub fn update_orders(
     let dt = time.delta_secs().min(0.1);
     shift.near_order = false;
 
-    if *state.get() != GameState::Playing || shift.is_terminal() || dubrovka.is_active() {
+    if *state.get() != GameState::Playing || shift.is_terminal() || rare.is_active() {
         if let Ok((_, mut vis, _)) = beam_q.single_mut() {
             *vis = Visibility::Hidden;
         }

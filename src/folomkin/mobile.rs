@@ -14,6 +14,7 @@ use crate::state::GameState;
 use crate::ui::{ClockPanel, ClockText, FpsPanel, HintsPanel, PhaseText, SpeedText};
 
 use super::dubrovka::DubrovkaMission;
+use super::teamlead::TeamleadMission;
 use super::{ActiveModal, ShiftState};
 
 pub const MOBILE_MAX_WIDTH: f32 = 820.0;
@@ -231,6 +232,7 @@ pub fn update_mobile_input(
     state: Res<State<GameState>>,
     shift: Res<ShiftState>,
     dubrovka: Res<DubrovkaMission>,
+    teamlead: Res<TeamleadMission>,
     mut mobile: ResMut<MobileInput>,
     windows: Query<&Window, With<PrimaryWindow>>,
     pressed_btns: Query<Option<&Pressed>, With<Button>>,
@@ -308,7 +310,10 @@ pub fn update_mobile_input(
                 let top_safe = if mobile.is_portrait { 142.0 } else { 58.0 };
                 let action_visible = mobile.is_mobile
                     && shift.modal == ActiveModal::None
-                    && (shift.near_shop || shift.near_order || dubrovka.near_pavilion.is_some());
+                    && (shift.near_shop
+                        || shift.near_order
+                        || dubrovka.near_pavilion.is_some()
+                        || teamlead.near_home);
                 let vp = mobile.viewport;
 
                 for t in touches.iter_just_pressed() {

@@ -2,10 +2,12 @@
 
 use bevy::prelude::*;
 
-use super::dubrovka::RARE_MISSION_THRESHOLD;
+use super::rare_missions::RARE_MISSION_THRESHOLD;
 
 #[cfg(target_arch = "wasm32")]
 const STORAGE_KEY: &str = "folomkin_life_dostavista_v1";
+#[cfg(target_arch = "wasm32")]
+const FORCE_RARE_KEY: &str = "folomkin_life_force_rare_v1";
 const MAX_HISTORY: usize = 5;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,6 +26,8 @@ pub struct DostavistaProfile {
     pub shifts_completed: u32,
     /// Накопленные очки рейтинга до следующей случайной редкой миссии (сбрасываются при старте миссии).
     pub rare_mission_progress: i32,
+    /// ID последней сыгранной редкой миссии (для защиты от повтора подряд).
+    pub last_rare_mission: Option<u8>,
     pub history: Vec<ShiftRecord>,
 }
 
@@ -55,14 +59,19 @@ impl DostavistaProfile {
     }
 
     pub fn serialize(&self) -> String {
+        let last_str = self
+            .last_rare_mission
+            .map(|id| id.to_string())
+            .unwrap_or_default();
         let mut out = format!(
-            "{};{};{};{};{};{}",
+            "{};{};{};{};{};{};{}",
             self.total_rating,
             self.best_shift_rating,
             self.total_delivered,
             self.total_earned,
             self.shifts_completed,
-            self.rare_mission_progress
+            self.rare_mission_progress,
+            last_str
         );
         for rec in &self.history {
             out.push('\n');
@@ -113,6 +122,7 @@ impl DostavistaProfile {
             .and_then(|s| s.parse::<i32>().ok())
             .unwrap_or(total_rating % RARE_MISSION_THRESHOLD)
             .max(0);
+        let last_rare_mission = parts.get(6).and_then(|s| s.parse::<u8>().ok());
         Self {
             total_rating,
             best_shift_rating: best_shift_rating.max(0),
@@ -120,6 +130,7 @@ impl DostavistaProfile {
             total_earned: total_earned.max(0),
             shifts_completed,
             rare_mission_progress,
+            last_rare_mission,
             history,
         }
     }
@@ -162,6 +173,24 @@ pub fn save_profile(profile: &DostavistaProfile) {
     }
     #[cfg(not(target_arch = "wasm32"))]
     let _ = profile;
+}
+
+/// Читает и однократно очищает тестовый оверрайд редкой миссии из `localStorage`
+/// (`folomkin_life_force_rare_v1 = "teamlead" | "dubrovka"`).
+pub fn consume_forced_rare_mission() -> Option<String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten())
+            && let Ok(Some(val)) = storage.get_item(FORCE_RARE_KEY)
+        {
+            let _ = storage.remove_item(FORCE_RARE_KEY);
+            let trimmed = val.trim().to_ascii_lowercase();
+            if !trimmed.is_empty() {
+                return Some(trimmed);
+            }
+        }
+    }
+    None
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -232,6 +261,7 @@ mod tests {
             total_earned: 6200,
             shifts_completed: 2,
             rare_mission_progress: 140,
+            last_rare_mission: Some(1),
             history: Vec::new(),
         };
         p.record_shift(155, 3, 2100);
