@@ -468,6 +468,152 @@
     document.getElementById("diag-copy").addEventListener("click", () => {
       navigator.clipboard?.writeText(diagLines.join("\n---\n")).catch(() => {});
     });
+    // Workaround for Bevy 0.20.1 Issue #26378:
+    // Bevy's WESL PBR shaders emit `let texture = <binding>;` / `let samp = <sampler>;`,
+    // which strict WGSL compilers (Safari WebKit / Firefox) reject with:
+    // "'texture_2d<f32>' cannot be used as the type of a 'let'".
+    // Inline those handle-typed `let` aliases per lexical `{ ... }` scope before compiling.
+    function patchWgslHandleLets(code) {
+      if (typeof code !== "string" || !code.includes("let ")) return code;
+      const handleNames = new Set();
+      const declRe = /\b([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?:texture_[A-Za-z0-9_]+|sampler(?:_comparison)?)\b/g;
+      let m;
+      while ((m = declRe.exec(code)) !== null) {
+        handleNames.add(m[1]);
+      }
+      if (handleNames.size === 0) return code;
+
+      const tokRe = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|[A-Za-z_][A-Za-z0-9_]*|\s+|./g;
+      const tokens = code.match(tokRe);
+      if (!tokens) return code;
+
+      const isTrivia = (t) => /^\s/.test(t) || t.startsWith("//") || t.startsWith("/*");
+      const nextSig = (idx) => {
+        let j = idx;
+        while (j < tokens.length && isTrivia(tokens[j])) j++;
+        return j;
+      };
+
+      const scopes = [new Map()];
+      const resolve = (name) => {
+        for (let s = scopes.length - 1; s >= 0; s--) {
+          if (scopes[s].has(name)) return scopes[s].get(name);
+        }
+        return null;
+      };
+
+      const out = [];
+      let prevSig = "";
+      let changed = false;
+
+      for (let i = 0; i < tokens.length; i++) {
+        const tok = tokens[i];
+        if (isTrivia(tok)) {
+          out.push(tok);
+          continue;
+        }
+        if (tok === "{") {
+          scopes.push(new Map());
+          out.push(tok);
+          prevSig = tok;
+          continue;
+        }
+        if (tok === "}") {
+          if (scopes.length > 1) scopes.pop();
+          out.push(tok);
+          prevSig = tok;
+          continue;
+        }
+        if (tok === "let" && prevSig !== ".") {
+          const iName = nextSig(i + 1);
+          if (iName < tokens.length && /^[A-Za-z_]/.test(tokens[iName])) {
+            const alias = tokens[iName];
+            let j = nextSig(iName + 1);
+            // Skip optional explicit type annotation `: texture_2d<f32>`
+            if (j < tokens.length && tokens[j] === ":") {
+              j = nextSig(j + 1);
+              let angle = 0;
+              while (j < tokens.length) {
+                if (tokens[j] === "<") angle++;
+                else if (tokens[j] === ">") angle = Math.max(0, angle - 1);
+                else if (angle === 0 && (tokens[j] === "=" || tokens[j] === ";")) break;
+                j++;
+              }
+            }
+            if (j < tokens.length && tokens[j] === "=") {
+              const iRhs = nextSig(j + 1);
+              const iSemi = nextSig(iRhs + 1);
+              if (
+                iRhs < tokens.length &&
+                iSemi < tokens.length &&
+                /^[A-Za-z_]/.test(tokens[iRhs]) &&
+                tokens[iSemi] === ";"
+              ) {
+                const rhs = tokens[iRhs];
+                const resolved = resolve(rhs) || (handleNames.has(rhs) ? rhs : null);
+                if (resolved) {
+                  scopes[scopes.length - 1].set(alias, resolved);
+                  // Preserve newlines so compiler line numbers stay accurate.
+                  const skipped = tokens.slice(i, iSemi + 1).join("");
+                  out.push(skipped.replace(/[^\n]/g, " "));
+                  changed = true;
+                  i = iSemi;
+                  prevSig = ";";
+                  continue;
+                }
+              }
+            }
+            // Non-handle `let` shadows any outer handle alias with the same name.
+            scopes[scopes.length - 1].set(alias, null);
+          }
+        }
+
+        if (/^[A-Za-z_]/.test(tok) && prevSig !== "." && prevSig !== "fn" && prevSig !== "struct") {
+          const mapped = resolve(tok);
+          if (mapped) {
+            out.push(mapped);
+            prevSig = tok;
+            continue;
+          }
+        }
+        out.push(tok);
+        prevSig = tok;
+      }
+      return changed ? out.join("") : code;
+    }
+
+    if (typeof GPUDevice !== "undefined" && GPUDevice.prototype && GPUDevice.prototype.createShaderModule) {
+      const origCreateShader = GPUDevice.prototype.createShaderModule;
+      GPUDevice.prototype.createShaderModule = function (desc, ...rest) {
+        let patchedDesc = desc;
+        if (desc && typeof desc.code === "string") {
+          const patchedCode = patchWgslHandleLets(desc.code);
+          if (patchedCode !== desc.code) {
+            patchedDesc = Object.assign({}, desc, { code: patchedCode });
+          }
+        }
+        const mod = origCreateShader.call(this, patchedDesc, ...rest);
+        if (mod && typeof mod.getCompilationInfo === "function") {
+          const codeForLog = patchedDesc && typeof patchedDesc.code === "string" ? patchedDesc.code : "";
+          mod.getCompilationInfo().then((info) => {
+            if (!info || !Array.isArray(info.messages)) return;
+            for (const msg of info.messages) {
+              if (msg.type === "error") {
+                const lines = codeForLog.split("\n");
+                const snippet = msg.lineNum > 0 && msg.lineNum <= lines.length
+                  ? "\n  > " + lines[msg.lineNum - 1].trim()
+                  : "";
+                reportGpuError(
+                  `WGSL error (${patchedDesc?.label || "shader"}:${msg.lineNum}:${msg.linePos}): ${msg.message}${snippet}`
+                );
+              }
+            }
+          }).catch(() => {});
+        }
+        return mod;
+      };
+    }
+
     if (typeof GPUAdapter !== "undefined" && GPUAdapter.prototype && GPUAdapter.prototype.requestDevice) {
       const origReqDevice = GPUAdapter.prototype.requestDevice;
       GPUAdapter.prototype.requestDevice = async function (...args) {
