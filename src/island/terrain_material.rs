@@ -62,12 +62,13 @@ pub fn create(
     materials: &mut Assets<TerrainMaterial>,
 ) -> Handle<TerrainMaterial> {
     let started = crate::util::Instant::now();
-    // Albedo carries most of what the eye sees, so it keeps the full 2K; normals and
-    // AO/roughness are fine at 1K and that saves video memory.
+    // All maps at 1K max (albedo was 2K, normal/arm were 1K):
+    // 4x less data for albedo, faster loading, minimal visual
+    // impact on the GTX 1060 target hardware.
     let (albedo, normal, arm) = std::thread::scope(|s| {
-        let a = s.spawn(|| build_array("diff", 2048, true));
-        let n = s.spawn(|| build_array("nor_gl", 1024, false));
-        let r = s.spawn(|| build_array("arm", 1024, false));
+        let a = s.spawn(|| build_array("diff", 1024, true));
+        let n = s.spawn(|| build_array("nor_gl", 512, false));
+        let r = s.spawn(|| build_array("arm", 512, false));
         (a.join().unwrap(), n.join().unwrap(), r.join().unwrap())
     });
     info!("terrain textures: {} ms", started.elapsed().as_millis());
@@ -472,5 +473,53 @@ fn bleed_colour(img: &mut image::RgbaImage) {
             p[1] = mean[1];
             p[2] = mean[2];
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_terrain_texture_sizes_within_budget() {
+        // Perf-guard: terrain texture sizes must stay within budget for
+        // the GTX 1060 6GB target. Check the source contains the reduced
+        // sizes (albedo 1024, normal/arm 512).
+        let source = include_str!("terrain_material.rs");
+        assert!(
+            source.contains("build_array(\"diff\", 1024"),
+            "terrain albedo size increased beyond 1024 (VRAM regression)"
+        );
+        assert!(
+            source.contains("build_array(\"nor_gl\", 512"),
+            "terrain normal size increased beyond 512 (VRAM regression)"
+        );
+    }
+}
+
+#[cfg(test)]
+mod preprocessing_tests {
+    #[test]
+    fn test_preprocessing_script_exists() {
+        // Perf-guard: the texture preprocessing script should exist
+        // for regenerating processed texture files.
+        let script_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("scripts")
+            .join("preprocess_textures.py");
+        assert!(
+            script_path.exists(),
+            "preprocess_textures.py missing: {}",
+            script_path.display()
+        );
+    }
+
+    #[test]
+    fn test_processed_dir_gitignored() {
+        // Perf-guard: processed textures should be gitignored
+        // (they are generated locally, not committed).
+        let gitignore_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".gitignore");
+        let content = std::fs::read_to_string(&gitignore_path).expect("read .gitignore");
+        assert!(
+            content.contains("textures_processed"),
+            ".gitignore should ignore assets/textures_processed/"
+        );
     }
 }

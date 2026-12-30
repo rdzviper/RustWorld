@@ -2,6 +2,7 @@
 //! the donor terrain with `assets/models/trees.glb` and the Poly Haven foliage textures.
 
 use bevy::{
+    camera::visibility::VisibilityRange,
     gltf::{Gltf, GltfMesh},
     prelude::*,
 };
@@ -22,15 +23,14 @@ pub struct IslandEnvPlugin;
 
 impl Plugin for IslandEnvPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, load_vegetation)
-            .add_systems(Update, spawn_vegetation);
+        app.add_systems(Startup, load_vegetation).add_systems(
+            Update,
+            spawn_vegetation.run_if(not(resource_exists::<VegetationSpawned>)),
+        );
     }
 }
 
 /// Any vegetation or rock instance; cleared where roads are built.
-#[derive(Component)]
-pub struct Tree;
-
 const PBR_SETS: [&str; 4] = [
     "trees/fir_tree_01:bark",
     "trees/pine_tree_01:bark",
@@ -38,7 +38,6 @@ const PBR_SETS: [&str; 4] = [
     "aerial_rocks_02:",
 ];
 const CARD_NAMES: [&str; 3] = ["spruce", "pine", "broadleaf"];
-
 /// Models made in Blender by tools/blender/trees_generate.py.
 #[derive(Resource)]
 struct VegetationAssets {
@@ -49,6 +48,10 @@ struct VegetationAssets {
     #[cfg(target_arch = "wasm32")]
     card_handles: Vec<Handle<Image>>,
 }
+
+/// Marker that vegetation has been spawned (for run condition).
+#[derive(Resource)]
+struct VegetationSpawned;
 
 fn load_vegetation(mut commands: Commands, asset_server: Res<AssetServer>) {
     #[cfg(target_arch = "wasm32")]
@@ -85,9 +88,6 @@ fn load_vegetation(mut commands: Commands, asset_server: Res<AssetServer>) {
         card_handles,
     });
 }
-
-/// One plant: its meshes (bark and leaves, or a single rock) with their materials.
-type Model = Vec<(Handle<Mesh>, Handle<StandardMaterial>)>;
 
 /// Bark, foliage and rock materials from the CC0 Poly Haven textures (see textures/CREDITS.md).
 struct VegetationMaterials {
@@ -239,6 +239,94 @@ impl VegetationMaterials {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Chunk-based merging for vegetation (draw call reduction)
+// ---------------------------------------------------------------------------
+
+/// Chunk size in world meters for vegetation batching.
+/// The island is 1024x1024m; 192m chunks give 6x6 = 36 chunks.
+const TREE_CHUNK_SIZE: f32 = 192.0;
+
+/// Raw geometry extracted from a glTF mesh, ready for transform+merge.
+struct TreeGeometry {
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    uvs: Vec<[f32; 2]>,
+    indices: Vec<u32>,
+}
+
+/// Extracts raw vertex data from a Bevy `Mesh` for later merging.
+fn extract_geometry(mesh: &Mesh) -> Option<TreeGeometry> {
+    use bevy::mesh::Indices;
+    use bevy::render::mesh::VertexAttributeValues;
+    let positions = match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
+        Some(VertexAttributeValues::Float32x3(p)) => p.clone(),
+        _ => return None,
+    };
+    let normals = match mesh.attribute(Mesh::ATTRIBUTE_NORMAL) {
+        Some(VertexAttributeValues::Float32x3(n)) => n.clone(),
+        _ => vec![[0.0, 1.0, 0.0]; positions.len()],
+    };
+    let uvs = match mesh.attribute(Mesh::ATTRIBUTE_UV_0) {
+        Some(VertexAttributeValues::Float32x2(t)) => t.clone(),
+        _ => vec![[0.0, 0.0]; positions.len()],
+    };
+    let indices = match mesh.indices() {
+        Some(Indices::U32(i)) => i.clone(),
+        Some(Indices::U16(i)) => i.iter().map(|&x| x as u32).collect(),
+        None => (0..positions.len() as u32).collect(),
+    };
+    Some(TreeGeometry {
+        positions,
+        normals,
+        uvs,
+        indices,
+    })
+}
+
+/// Accumulates transformed geometry for one material within a chunk.
+#[derive(Default)]
+struct GeometryAccum {
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    uvs: Vec<[f32; 2]>,
+    indices: Vec<u32>,
+}
+
+impl GeometryAccum {
+    fn is_empty(&self) -> bool {
+        self.positions.is_empty()
+    }
+
+    fn append_transformed(&mut self, other: &TreeGeometry, mat: Mat4) {
+        let base = self.positions.len() as u32;
+        let nmat = Mat3::from_mat4(mat);
+        for i in 0..other.positions.len() {
+            let p = mat.transform_point3(Vec3::from_array(other.positions[i]));
+            let n = (nmat * Vec3::from_array(other.normals[i])).normalize_or_zero();
+            self.positions.push([p.x, p.y, p.z]);
+            self.normals.push([n.x, n.y, n.z]);
+            self.uvs.push(other.uvs[i]);
+        }
+        self.indices.extend(other.indices.iter().map(|i| i + base));
+    }
+
+    fn build(self) -> Mesh {
+        use bevy::asset::RenderAssetUsages;
+        use bevy::mesh::Indices;
+        use bevy::render::render_resource::PrimitiveTopology;
+        let mut mesh = Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::default(),
+        );
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.positions);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, self.uvs);
+        mesh.insert_indices(Indices::U32(self.indices));
+        mesh
+    }
+}
+
 /// Scatters the vegetation once the glTF file has loaded.
 #[allow(clippy::too_many_arguments)]
 fn spawn_vegetation(
@@ -246,6 +334,7 @@ fn spawn_vegetation(
     mut assets: ResMut<VegetationAssets>,
     gltfs: Res<Assets<Gltf>>,
     gltf_meshes: Res<Assets<GltfMesh>>,
+    mut meshes: ResMut<Assets<Mesh>>,
     heightmap: Res<Heightmap>,
     water: Res<WaterSim>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -334,40 +423,88 @@ fn spawn_vegetation(
     let m = VegetationMaterials::load(&mut images, &mut materials);
     #[cfg(target_arch = "wasm32")]
     let m = VegetationMaterials::load_wasm(&mut images, &mut materials, pbr_rgba, card_rgba);
-    let tree =
-        |i: usize, bark: &Handle<StandardMaterial>, leaves: &Handle<StandardMaterial>| -> Model {
-            vec![
-                (found[i].clone(), bark.clone()),
-                (found[i + 1].clone(), leaves.clone()),
-            ]
-        };
-    let spruce_a = tree(0, &m.spruce_bark, &m.spruce_leaves);
-    let spruce_b = tree(2, &m.spruce_bark, &m.spruce_leaves);
-    let pine_a = tree(4, &m.pine_bark, &m.pine_leaves);
-    let pine_b = tree(6, &m.pine_bark, &m.pine_leaves);
-    let oak_a = tree(8, &m.oak_bark, &m.oak_leaves);
-    let oak_b = tree(10, &m.oak_bark, &m.oak_leaves);
-    let birch = tree(12, &m.birch_bark, &m.birch_leaves);
-    let bush = tree(14, &m.oak_bark, &m.oak_leaves);
-    let rock_a: Model = vec![(found[16].clone(), m.rock.clone())];
-    let rock_b: Model = vec![(found[17].clone(), m.rock.clone())];
+
+    // Material slots (order matches VegetationMaterials fields):
+    // 0:spruce_bark 1:spruce_leaves 2:pine_bark 3:pine_leaves
+    // 4:oak_bark 5:oak_leaves 6:birch_bark 7:birch_leaves 8:rock
+    let material_handles = [
+        m.spruce_bark.clone(),
+        m.spruce_leaves.clone(),
+        m.pine_bark.clone(),
+        m.pine_leaves.clone(),
+        m.oak_bark.clone(),
+        m.oak_leaves.clone(),
+        m.birch_bark.clone(),
+        m.birch_leaves.clone(),
+        m.rock.clone(),
+    ];
+    const NUM_MATS: usize = 9;
+
+    // Extract raw geometry from all 18 glTF meshes.
+    // found[i] corresponds to names[i].
+    let mut geometries: Vec<Option<TreeGeometry>> = Vec::with_capacity(found.len());
+    for handle in &found {
+        let geom = meshes.get(handle).and_then(extract_geometry);
+        geometries.push(geom);
+    }
+
+    // Model → (bark geometry idx, leaves geometry idx, bark mat idx, leaves mat idx)
+    // found indices: 0-1 spruce_a, 2-3 spruce_b, 4-5 pine_a, 6-7 pine_b,
+    // 8-9 oak_a, 10-11 oak_b, 12-13 birch, 14-15 bush, 16 rock_a, 17 rock_b
+    #[derive(Clone, Copy)]
+    struct ModelDef {
+        parts: &'static [(usize, usize)], // (geometry_idx, material_idx) pairs
+    }
+    const SPRUCE_A: ModelDef = ModelDef {
+        parts: &[(0, 0), (1, 1)],
+    };
+    const SPRUCE_B: ModelDef = ModelDef {
+        parts: &[(2, 0), (3, 1)],
+    };
+    const PINE_A: ModelDef = ModelDef {
+        parts: &[(4, 2), (5, 3)],
+    };
+    const PINE_B: ModelDef = ModelDef {
+        parts: &[(6, 2), (7, 3)],
+    };
+    const OAK_A: ModelDef = ModelDef {
+        parts: &[(8, 4), (9, 5)],
+    };
+    const OAK_B: ModelDef = ModelDef {
+        parts: &[(10, 4), (11, 5)],
+    };
+    const BIRCH: ModelDef = ModelDef {
+        parts: &[(12, 6), (13, 7)],
+    };
+    const BUSH: ModelDef = ModelDef {
+        parts: &[(14, 4), (15, 5)],
+    };
+    const ROCK_A: ModelDef = ModelDef { parts: &[(16, 8)] };
+    const ROCK_B: ModelDef = ModelDef { parts: &[(17, 8)] };
+
+    // Chunk accumulation: (cx, cz) → per-material GeometryAccum
+    let mut chunks: std::collections::HashMap<(i32, i32), Vec<GeometryAccum>> =
+        std::collections::HashMap::new();
+
+    let mut add_instance = |model: &ModelDef, p: Vec2, y: f32, yaw: f32, scale: Vec3| {
+        let cx = (p.x / TREE_CHUNK_SIZE).floor() as i32;
+        let cz = (p.y / TREE_CHUNK_SIZE).floor() as i32;
+        let chunk = chunks
+            .entry((cx, cz))
+            .or_insert_with(|| (0..NUM_MATS).map(|_| GeometryAccum::default()).collect());
+        let mat = Mat4::from_rotation_translation(
+            Quat::from_rotation_y(yaw),
+            Vec3::new(p.x, y - CITY_ELEV, p.y),
+        )
+        .mul_mat4(&Mat4::from_scale(scale));
+        for &(geom_idx, mat_idx) in model.parts {
+            if let Some(Some(geom)) = geometries.get(geom_idx) {
+                chunk[mat_idx].append_transformed(geom, mat);
+            }
+        }
+    };
 
     let forest = Perlin::new(42);
-    let mut spawn = |model: &Model, p: Vec2, y: f32, yaw: f32, scale: Vec3| {
-        commands
-            .spawn((
-                Tree,
-                Transform::from_xyz(p.x, y - CITY_ELEV, p.y)
-                    .with_rotation(Quat::from_rotation_y(yaw))
-                    .with_scale(scale),
-                Visibility::default(),
-            ))
-            .with_children(|parent| {
-                for (mesh, material) in model {
-                    parent.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone())));
-                }
-            });
-    };
 
     // Jittered grid scatter, density driven by a forest noise mask.
     let spacing = 9.5;
@@ -413,9 +550,9 @@ fn spawn_vegetation(
             // Bare rock: steep faces and high mountains get boulders instead of trees.
             if slope > 0.55 || h > 52.0 {
                 if hash2(gx * 5 + 2, gz * 3 + 9) < 0.12 {
-                    let rock = if pick < 0.5 { &rock_a } else { &rock_b };
+                    let rock = if pick < 0.5 { &ROCK_A } else { &ROCK_B };
                     let s = 0.8 + size * 1.4;
-                    spawn(
+                    add_instance(
                         rock,
                         p,
                         h - 0.3 * s,
@@ -436,10 +573,10 @@ fn spawn_vegetation(
                 if roll - density < edge {
                     if pick < 0.8 {
                         let s = 0.7 + size * 0.8;
-                        spawn(&bush, p, h - 0.1, yaw, Vec3::splat(s));
+                        add_instance(&BUSH, p, h - 0.1, yaw, Vec3::splat(s));
                     } else {
                         let s = 0.5 + size * 0.7;
-                        spawn(&rock_a, p, h - 0.25 * s, yaw, Vec3::splat(s));
+                        add_instance(&ROCK_A, p, h - 0.25 * s, yaw, Vec3::splat(s));
                     }
                     count += 1;
                 }
@@ -449,23 +586,127 @@ fn spawn_vegetation(
             // Spruce takes over with altitude; the valley has oak, birch and pine.
             let high = smoothstep(8.0, 26.0, h - CITY_ELEV);
             let model = if pick < 0.2 + high * 0.75 {
-                if size < 0.5 { &spruce_a } else { &spruce_b }
+                if size < 0.5 { &SPRUCE_A } else { &SPRUCE_B }
             } else {
                 let q = hash2(gx + 59, gz + 23);
                 if q < 0.4 {
-                    if size < 0.5 { &oak_a } else { &oak_b }
+                    if size < 0.5 { &OAK_A } else { &OAK_B }
                 } else if q < 0.7 {
-                    &birch
+                    &BIRCH
                 } else if size < 0.5 {
-                    &pine_a
+                    &PINE_A
                 } else {
-                    &pine_b
+                    &PINE_B
                 }
             };
             let s = 0.75 + size * 0.5;
-            spawn(model, p, h - 0.2, yaw, Vec3::splat(s));
+            add_instance(model, p, h - 0.2, yaw, Vec3::splat(s));
             count += 1;
         }
     }
-    info!("vegetation: {count} instances");
+
+    // Spawn one entity per (chunk, material) with merged geometry.
+    let mut spawned_meshes = 0;
+    for ((cx, cz), accumulators) in chunks {
+        for (mat_idx, accum) in accumulators.into_iter().enumerate() {
+            if accum.is_empty() {
+                continue;
+            }
+            let mesh = accum.build();
+            commands.spawn((
+                Name::new(format!("VegChunk_{cx}_{cz}_M{mat_idx}")),
+                Mesh3d(meshes.add(mesh)),
+                MeshMaterial3d(material_handles[mat_idx].clone()),
+                Transform::IDENTITY,
+                Visibility::default(),
+                // Distance culling: hide chunks beyond 450m from camera.
+                // The island is 1024m across; typical gameplay stays within
+                // the city center, so far chunks are culled automatically.
+                // Fade out smoothly from 450m to 500m.
+                VisibilityRange {
+                    start_margin: 0.0..0.0,
+                    end_margin: 450.0..500.0,
+                    use_aabb: true,
+                },
+            ));
+            spawned_meshes += 1;
+        }
+    }
+    info!("vegetation: {count} instances batched into {spawned_meshes} chunk meshes");
+    commands.insert_resource(VegetationSpawned);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_tree_chunk_size_reasonable() {
+        // Island is 1024x1024m (HALF=512). Chunk size should give
+        // a manageable number of chunks for draw call batching.
+        let chunks_per_axis = (HALF * 2.0 / TREE_CHUNK_SIZE).ceil() as i32;
+        let total_chunks = chunks_per_axis * chunks_per_axis;
+        assert!(
+            (16..=100).contains(&total_chunks),
+            "tree chunk count {total_chunks} outside reasonable range 16..=100"
+        );
+    }
+
+    #[test]
+    fn test_geometry_accum_append_preserves_count() {
+        let mut accum = GeometryAccum::default();
+        let geom = TreeGeometry {
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            normals: vec![[0.0, 1.0, 0.0]; 3],
+            uvs: vec![[0.0, 0.0]; 3],
+            indices: vec![0, 1, 2],
+        };
+        let mat = Mat4::from_translation(Vec3::new(5.0, 0.0, 0.0));
+        accum.append_transformed(&geom, mat);
+        assert_eq!(accum.positions.len(), 3);
+        assert_eq!(accum.indices.len(), 3);
+        assert!(!accum.is_empty());
+    }
+
+    #[test]
+    fn test_extract_geometry_from_simple_mesh() {
+        use bevy::asset::RenderAssetUsages;
+        use bevy::mesh::Indices;
+        use bevy::render::render_resource::PrimitiveTopology;
+
+        let mut mesh = Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::default(),
+        );
+        mesh.insert_attribute(
+            Mesh::ATTRIBUTE_POSITION,
+            vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        );
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; 3]);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0]; 3]);
+        mesh.insert_indices(Indices::U32(vec![0, 1, 2]));
+
+        let geom = extract_geometry(&mesh).expect("geometry extraction should succeed");
+        assert_eq!(geom.positions.len(), 3);
+        assert_eq!(geom.indices.len(), 3);
+    }
+}
+
+#[cfg(test)]
+mod texture_perf_tests {
+    #[test]
+    fn test_vegetation_texture_sizes_within_budget() {
+        // Perf-guard: vegetation texture sizes must stay within budget for
+        // the GTX 1060 6GB target. Check the source contains the reduced
+        // sizes (diff 1024, nor_gl/arm 512).
+        let source = include_str!("environment.rs");
+        assert!(
+            source.contains("map(\"diff\"), 1024"),
+            "vegetation diffuse size increased beyond 1024 (VRAM regression)"
+        );
+        assert!(
+            source.contains("map(\"nor_gl\"), 512"),
+            "vegetation normal size increased beyond 512 (VRAM regression)"
+        );
+    }
 }

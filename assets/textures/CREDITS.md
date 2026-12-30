@@ -44,6 +44,60 @@
 (Khronos glTF Blender I/O v4.0.44) для корректной загрузки.
 Поведение (idle/walk/fly) реализовано через трансформы, не через анимации скелета.
 
+## Утки
+
+`models/duck.glb` — низкополигональная утка с скелетом (20 костей) и 4 анимациями
+(idle, walk, attack, dead). ~452 вершины.
+Источник: [Gobkit Free Animal Pack](https://gobkit.itch.io/gobkit-free-animal-pack),
+лицензия **CC0 1.0** (public domain). Файл: `Duck.glb`.
+Исходный размер модели ~467 units → в игре масштаб 0.001 (утка ~0.47 м).
+Поведение (Swim/Idle на воде + процедурное покачивание) реализовано в
+`src/wildlife/ducks.rs`.
+
+## Крысы, собаки, кошки (Фаза E)
+
+**`models/rat.glb`** — крыса с скелетом и 4 анимациями (idle, walk, attack, dead).
+~646 вершин. Источник: [Gobkit Free Animal Pack](https://gobkit.itch.io/gobkit-free-animal-pack),
+лицензия **CC0 1.0**. Файл: `Rat.glb`. Исходный размер ~5.8 units → масштаб 0.05 (крыса ~0.29 м).
+Пересохранена через Blender 4.0.2. Поведение в `src/wildlife/rats.rs`.
+
+**`models/dog.glb`** — корги с скелетом и 4 анимациями (idle, walk, attack, dead).
+~527 вершин. Источник: [Gobkit Free Animal Pack](https://gobkit.itch.io/gobkit-free-animal-pack),
+лицензия **CC0 1.0**. Файл: `Corgi.glb`. Исходный размер ~441 units → масштаб 0.0015 (корги ~0.66 м).
+Пересохранена через Blender 4.0.2. Поведение в `src/wildlife/dogs.rs`.
+
+**`models/cat.glb`** — кот с скелетом и 12 анимациями (idle, idle_alt, walk, run, jump,
+eat, sit, sleep, attack, call, hit, death). ~5823 вершины.
+Источник: [Vuena/free-low-poly-animals-cc0](https://github.com/Vuena/free-low-poly-animals-cc0),
+лицензия **CC0 1.0**. Файл: `animal_cat.glb`. Модель уже в метрах (~0.6 м) → масштаб 1.0.
+Генератор: Khronos glTF Blender I/O (уже совместима с Bevy). Поведение в `src/wildlife/cats.rs`.
+
+## Уличные фонари (GLB, гибрид с процедурными)
+
+**`models/lamps/city_street_lamp.glb`** — современный городской фонарь (~9.12 м исходник,
+в игре scale 0.6 → ~5.5 м). Источник: [tevy.dev](https://tevy.dev) City Street Lamp,
+лицензия **CC0 1.0**. Оригинал использовал meshopt + Basis (KTX2) compression;
+декомпрессирован через gltf-transform + ktx extract, textures конвертированы в PNG.
+Размещение: центральная площадь (4 шт). Плагин: `src/city/glb_lamps.rs`.
+
+**`models/lamps/park_lantern.glb`** — классический парковый фонарь (~25.66 м исходник,
+в игре scale 0.15 → ~4 м). Источник: [Khronos glTF-Sample-Assets](https://github.com/KhronosGroup/glTF-Sample-Assets),
+лицензия **CC0 1.0**. Файл: `Lantern.glb`. Размещение: набережная у Усадьбы Мэра (4 шт).
+Плагин: `src/city/glb_lamps.rs`.
+
+Процедурные фонари (add_lamp в `src/city/props.rs`) остаются в остальных зонах.
+
+## Фоновая музыка (placeholder треки)
+
+`assets/audio/suno/{morning,day,evening,night}.ogg` — процедурные эмбиент-лупа
+(20 секунд, моно, 22050 Hz, OGG Vorbis), сгенерированы локально Python-скриптом
+(синусоидальные аккорды с tremolo и fade in/out для бесшовного зацикливания)
+и сконвертированы в OGG через ffmpeg.
+
+Лицензия: **CC0 1.0** (собственная генерация, public domain).
+Это placeholder-треки для демонстрации работы MusicPlayer с кроссфейдом.
+Для замены на реальные Suno-треки см. `docs/AUDIO_AND_DAYNIGHT.md`.
+
 ## Жители
 
 Модели собраны скриптом `tools/blender/people_generate.py` в расширении Blender

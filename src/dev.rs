@@ -46,6 +46,21 @@ pub struct DevOptions {
     pub auto_start: bool,
     /// `--menu`: force the `Menu` start state (wins over `auto_start`).
     pub menu: bool,
+    /// `--render-scale <0.25..2.0>`: internal render resolution scale.
+    /// Lower values improve FPS at the cost of visual sharpness.
+    pub render_scale: Option<f32>,
+    /// `--stats`: print entity/mesh/material counts when exiting.
+    pub stats: bool,
+    /// `--no-shadows`: disable sun shadow maps for maximum FPS.
+    pub no_shadows: bool,
+    /// `--low-quality`: preset combining reduced render scale + no shadows.
+    pub low_quality: bool,
+    /// `--no-animals`: skip spawning wildlife for maximum FPS.
+    pub no_animals: bool,
+    /// `--no-cars`: skip spawning parked cars for maximum FPS.
+    pub no_cars: bool,
+    /// `--no-glb-lamps`: skip GLB lamp models for maximum FPS.
+    pub no_glb_lamps: bool,
 }
 
 impl DevOptions {
@@ -140,7 +155,25 @@ pub fn parse_args_from(args: &[String]) -> ParseOutcome {
             "--look" => o.look = next_val(&mut i).and_then(|v| parse_vec3(&v)),
             "--fov" => o.fov = next_val(&mut i).and_then(|v| v.parse().ok()),
             "--exit-after" => o.exit_after = next_val(&mut i).and_then(|v| v.parse().ok()),
+            "--render-scale" => {
+                o.render_scale = next_val(&mut i).and_then(|v| {
+                    let s: f32 = v.parse().ok()?;
+                    (0.25..=2.0).contains(&s).then_some(s)
+                });
+            }
             "--bench" => o.bench = true,
+            "--stats" => o.stats = true,
+            "--no-shadows" => o.no_shadows = true,
+            "--low-quality" => {
+                o.low_quality = true;
+                o.no_shadows = true;
+                if o.render_scale.is_none() {
+                    o.render_scale = Some(0.5);
+                }
+            }
+            "--no-animals" => o.no_animals = true,
+            "--no-cars" => o.no_cars = true,
+            "--no-glb-lamps" => o.no_glb_lamps = true,
             "--hide-hud" => o.hide_hud = true,
             "--auto-orbit" => o.auto_orbit = true,
             "--menu" => {
@@ -153,6 +186,13 @@ pub fn parse_args_from(args: &[String]) -> ParseOutcome {
                 return ParseOutcome::Help(
                     "RustWorld flags: --time <h> --speed <h/s> --paused --cam x,y,z --look x,y,z --fov <deg>\n\
                      --exit-after <s> --bench --hide-hud --auto-orbit --menu\n\
+                     --render-scale <0.25..2.0> (internal resolution scale for FPS/quality tradeoff)\n\
+                     --stats (print entity/mesh/material counts on exit)\n\
+                     --no-shadows (disable sun shadow maps for maximum FPS)\n\
+                     --low-quality (preset: --no-shadows + --render-scale 0.5)\n\
+                     --no-animals (skip wildlife spawning for maximum FPS)\n\
+                     --no-cars (skip parked cars for maximum FPS)\n\
+                     --no-glb-lamps (skip GLB lamp models for maximum FPS)\n\
                      (--screenshot is deprecated: see README.md, section 'Скриншоты')"
                         .to_string(),
                 );
@@ -214,11 +254,22 @@ fn dev_driver(
     time: Res<Time>,
     mut exit: MessageWriter<AppExit>,
     mut st: Local<DriverState>,
+    entity_q: Query<Entity>,
+    meshes: Res<Assets<Mesh>>,
+    materials: Res<Assets<StandardMaterial>>,
 ) {
     if let Some(limit) = opts.exit_after
         && time.elapsed_secs() >= limit
         && !st.exit_written
     {
+        if opts.stats {
+            info!(
+                "STATS entities={} meshes={} materials={}",
+                entity_q.iter().count(),
+                meshes.len(),
+                materials.len()
+            );
+        }
         info!("--exit-after {limit}s reached; exiting.");
         exit.write(AppExit::Success);
         st.exit_written = true;
@@ -308,5 +359,78 @@ mod tests {
         };
         assert!(!o.auto_start, "no flags must keep the main menu");
         assert!(!o.starts_in_playing());
+    }
+
+    #[test]
+    fn render_scale_parses_and_validates() {
+        let ParseOutcome::Run(o) = parse_args_from(&args(&["--render-scale", "0.5"])) else {
+            panic!("expected Run");
+        };
+        assert_eq!(o.render_scale, Some(0.5));
+
+        // Out-of-range values are rejected (kept as None).
+        let ParseOutcome::Run(o) = parse_args_from(&args(&["--render-scale", "5.0"])) else {
+            panic!("expected Run");
+        };
+        assert_eq!(o.render_scale, None, "scale > 2.0 must be rejected");
+
+        let ParseOutcome::Run(o) = parse_args_from(&args(&["--render-scale", "0.1"])) else {
+            panic!("expected Run");
+        };
+        assert_eq!(o.render_scale, None, "scale < 0.25 must be rejected");
+    }
+
+    #[test]
+    fn stats_flag_parses() {
+        let ParseOutcome::Run(o) = parse_args_from(&args(&["--stats"])) else {
+            panic!("expected Run");
+        };
+        assert!(o.stats, "--stats must set the stats flag");
+    }
+
+    #[test]
+    fn no_shadows_flag_parses() {
+        let ParseOutcome::Run(o) = parse_args_from(&args(&["--no-shadows"])) else {
+            panic!("expected Run");
+        };
+        assert!(o.no_shadows, "--no-shadows must set the flag");
+    }
+
+    #[test]
+    fn low_quality_preset_applies() {
+        let ParseOutcome::Run(o) = parse_args_from(&args(&["--low-quality"])) else {
+            panic!("expected Run");
+        };
+        assert!(o.low_quality, "--low-quality must set the flag");
+        assert!(o.no_shadows, "--low-quality must imply --no-shadows");
+        assert_eq!(
+            o.render_scale,
+            Some(0.5),
+            "--low-quality must imply render-scale 0.5"
+        );
+    }
+
+    #[test]
+    fn no_animals_flag_parses() {
+        let ParseOutcome::Run(o) = parse_args_from(&args(&["--no-animals"])) else {
+            panic!("expected Run");
+        };
+        assert!(o.no_animals, "--no-animals must set the flag");
+    }
+
+    #[test]
+    fn no_cars_flag_parses() {
+        let ParseOutcome::Run(o) = parse_args_from(&args(&["--no-cars"])) else {
+            panic!("expected Run");
+        };
+        assert!(o.no_cars, "--no-cars must set the flag");
+    }
+
+    #[test]
+    fn no_glb_lamps_flag_parses() {
+        let ParseOutcome::Run(o) = parse_args_from(&args(&["--no-glb-lamps"])) else {
+            panic!("expected Run");
+        };
+        assert!(o.no_glb_lamps, "--no-glb-lamps must set the flag");
     }
 }

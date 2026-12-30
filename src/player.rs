@@ -46,6 +46,11 @@ struct PlayerAnimations {
     graph_handle: Handle<AnimationGraph>,
 }
 
+/// Entity of the player's AnimationPlayer, cached after first discovery
+/// to avoid iterating descendants every frame in `player_animation`.
+#[derive(Resource)]
+struct PlayerAnimPlayer(Entity);
+
 /// Текущее состояние движения игрока.
 #[derive(Component, Default)]
 pub struct PlayerMovement {
@@ -126,19 +131,35 @@ fn setup_player_scene(
     mut commands: Commands,
     animations: Res<PlayerAnimations>,
     children_q: Query<&Children>,
-    mut players: Query<(Entity, &mut AnimationPlayer)>,
+    mut players: Query<(Entity, &mut AnimationPlayer), Without<Player>>,
 ) {
+    // AnimationPlayer добавляется Bevy к корню анимации внутри сцены.
+    // Ищем его только среди потомков сущности игрока (чтобы не трогать
+    // AnimationPlayer других анимированных сцен, например уток).
     for child in children_q.iter_descendants(ready.entity) {
-        if let Ok((entity, mut player)) = players.get_mut(child) {
-            let mut transitions = AnimationTransitions::new();
-            transitions
-                .play(&mut player, animations.idle, Duration::ZERO)
-                .repeat();
-            commands
-                .entity(entity)
-                .insert(AnimationGraphHandle(animations.graph_handle.clone()))
-                .insert(transitions);
-        }
+        let Ok((entity, mut player)) = players.get_mut(child) else {
+            continue;
+        };
+
+        let mut transitions = AnimationTransitions::new();
+        transitions
+            .play(&mut player, animations.idle, Duration::ZERO)
+            .repeat();
+
+        commands
+            .entity(entity)
+            .insert(AnimationGraphHandle(animations.graph_handle.clone()))
+            .insert(transitions);
+
+        // Cache the AnimationPlayer entity to avoid descendant iteration
+        // every frame in `player_animation`.
+        commands.insert_resource(PlayerAnimPlayer(entity));
+
+        info!(
+            "player: animation graph attached to entity {:?}, playing idle",
+            entity
+        );
+        break; // у игрока ровно один AnimationPlayer
     }
 }
 
@@ -251,39 +272,37 @@ fn player_movement(
 }
 
 /// Переключение анимаций: idle / walk / jog в зависимости от скорости.
+/// Uses the cached AnimationPlayer entity (PlayerAnimPlayer resource) to avoid
+/// iterating descendants every frame.
 fn player_animation(
-    player_q: Query<(Entity, &PlayerMovement), With<Player>>,
+    player_q: Query<&PlayerMovement, With<Player>>,
+    anim_player: Option<Res<PlayerAnimPlayer>>,
     mut anim_q: Query<(&mut AnimationPlayer, &mut AnimationTransitions)>,
-    children_q: Query<&Children>,
     animations: Option<Res<PlayerAnimations>>,
 ) {
-    let Some(animations) = animations else {
+    let (Some(animations), Some(anim_player)) = (animations, anim_player) else {
+        return;
+    };
+    let Ok(movement) = player_q.single() else {
+        return;
+    };
+    let Ok((mut player, mut transitions)) = anim_q.get_mut(anim_player.0) else {
         return;
     };
 
-    for (player_entity, movement) in player_q.iter() {
-        // Ищем AnimationPlayer среди потомков (Bevy добавляет его к корню анимации).
-        for child in children_q.iter_descendants(player_entity) {
-            let Ok((mut player, mut transitions)) = anim_q.get_mut(child) else {
-                continue;
-            };
+    let target = if movement.speed < 0.1 {
+        animations.idle
+    } else if movement.speed < 5.0 {
+        animations.walk
+    } else {
+        animations.jog
+    };
 
-            let target = if movement.speed < 0.1 {
-                animations.idle
-            } else if movement.speed < 5.0 {
-                animations.walk
-            } else {
-                animations.jog
-            };
-
-            // Переключаем только если отличается от текущей.
-            let current = player.playing_animations().next().map(|(idx, _)| *idx);
-            if current != Some(target) {
-                transitions
-                    .play(&mut player, target, Duration::from_millis(200))
-                    .repeat();
-            }
-            break; // Нашли AnimationPlayer — достаточно.
-        }
+    // Переключаем только если отличается от текущей.
+    let current = player.playing_animations().next().map(|(idx, _)| *idx);
+    if current != Some(target) {
+        transitions
+            .play(&mut player, target, Duration::from_millis(200))
+            .repeat();
     }
 }

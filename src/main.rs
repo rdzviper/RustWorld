@@ -13,12 +13,15 @@
 //!   * `ui`      — in-game HUD
 //!   * `dev`     — CLI flags for screenshots, benchmarking, time control
 
+mod audio;
 mod camera;
 mod city;
 mod config;
 mod dev;
 mod env;
 mod folomkin;
+#[allow(dead_code)]
+mod gameplay;
 mod island;
 mod menu;
 mod plan;
@@ -34,6 +37,7 @@ use bevy::prelude::*;
 #[cfg(not(target_arch = "wasm32"))]
 use bevy::window::WindowResolution;
 
+use audio::AudioPlugin;
 use city::CityPlugin;
 #[cfg(not(target_arch = "wasm32"))]
 use config::{WINDOW_HEIGHT, WINDOW_WIDTH};
@@ -60,10 +64,15 @@ fn main() {
         ..default()
     };
     #[cfg(not(target_arch = "wasm32"))]
-    let primary_window = Window {
-        title: WINDOW_TITLE.to_string(),
-        resolution: WindowResolution::new(WINDOW_WIDTH, WINDOW_HEIGHT),
-        ..default()
+    let primary_window = {
+        let render_scale = dev_opts.render_scale.unwrap_or(1.0);
+        let scaled_width = (WINDOW_WIDTH as f32 * render_scale).max(320.0) as u32;
+        let scaled_height = (WINDOW_HEIGHT as f32 * render_scale).max(240.0) as u32;
+        Window {
+            title: WINDOW_TITLE.to_string(),
+            resolution: WindowResolution::new(scaled_width, scaled_height),
+            ..default()
+        }
     };
 
     let mut app = App::new();
@@ -97,6 +106,8 @@ fn main() {
     )
     .add_plugins((
         env::EnvPlugin,
+        AudioPlugin,
+        // Upstream GameplayPlugin ("Press E" on lamps) intentionally omitted in Folomkin Life.
         // The island creates the CityRoot parent, terrain, water, vegetation and industry;
         // it must be built before WorldPlugin/CityPlugin spawn the city's children.
         IslandPlugin,

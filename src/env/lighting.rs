@@ -44,6 +44,86 @@ impl Default for DayCycle {
     }
 }
 
+/// Конфиг для уличного освещения: лимит активных динамических PointLight.
+///
+/// Bevy обрабатывает все PointLight в каждом фрагменте, поэтому слишком много
+/// источников света дорого стоит на GPU. Мы показываем только ближайшие
+/// `max_active_lights` фонарей с реальным светом; остальные полагаются на
+/// emissive-свечение материала (fake glow).
+#[derive(Resource, Debug, Clone)]
+pub struct StreetLightConfig {
+    /// Максимальное число активных PointLight в кадре.
+    pub max_active_lights: usize,
+    /// Дистанция, на которой PointLight считается «ближним» (м).
+    /// Фонари дальше этого расстояния получают только emissive.
+    pub light_range: f32,
+}
+
+impl Default for StreetLightConfig {
+    fn default() -> Self {
+        Self {
+            max_active_lights: 20,
+            light_range: 60.0,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Time of day phases (for music / lighting logic)
+// ---------------------------------------------------------------------------
+
+/// Фаза суток для логики музыки и освещения.
+///
+/// Фазы фиксированные по 6 игровых часов (по решению пользователя 2026-12-29):
+/// - `Night`:   0:00 – 6:00
+/// - `Morning`: 6:00 – 12:00
+/// - `Day`:     12:00 – 18:00
+/// - `Evening`: 18:00 – 24:00
+///
+///-note: фазы не идеально совпадают с реальным закатом (SUNSET_HOUR=21),
+/// но дают равные 6-часовые интервалы для кроссфейда музыки.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum TimeOfDayPhase {
+    Night,
+    Morning,
+    Day,
+    Evening,
+}
+
+impl TimeOfDayPhase {
+    /// Определяет фазу по часу суток [0, 24).
+    pub fn from_hour(hour: f32) -> Self {
+        let h = hour.rem_euclid(24.0);
+        if h < 6.0 {
+            TimeOfDayPhase::Night
+        } else if h < 12.0 {
+            TimeOfDayPhase::Morning
+        } else if h < 18.0 {
+            TimeOfDayPhase::Day
+        } else {
+            TimeOfDayPhase::Evening
+        }
+    }
+
+    /// Путь к будущему аудиофайлу Suno для этой фазы.
+    /// Файлы пока не exist — это задел для последующего подключения.
+    pub fn music_asset_path(self) -> &'static str {
+        match self {
+            TimeOfDayPhase::Night => "audio/suno/night.ogg",
+            TimeOfDayPhase::Morning => "audio/suno/morning.ogg",
+            TimeOfDayPhase::Day => "audio/suno/day.ogg",
+            TimeOfDayPhase::Evening => "audio/suno/evening.ogg",
+        }
+    }
+}
+
+impl DayCycle {
+    /// Текущая фаза суток на основе `hour`.
+    pub fn phase(&self) -> TimeOfDayPhase {
+        TimeOfDayPhase::from_hour(self.hour)
+    }
+}
+
 #[derive(Component)]
 pub struct SunLight;
 
@@ -74,7 +154,12 @@ fn lin_to_color(v: Vec3) -> Color {
 // Startup
 // ---------------------------------------------------------------------------
 
-pub fn setup_lights(mut commands: Commands, mut media: ResMut<Assets<ScatteringMedium>>) {
+pub fn setup_lights(
+    mut commands: Commands,
+    mut media: ResMut<Assets<ScatteringMedium>>,
+    opts: Option<Res<crate::dev::DevOptions>>,
+) {
+    let no_shadows = opts.map(|o| o.no_shadows).unwrap_or(false);
     // Physical Earth atmosphere: draws the sky and provides image-based ambient light
     // and aerial perspective for the whole island.
     commands.spawn((
@@ -89,14 +174,14 @@ pub fn setup_lights(mut commands: Commands, mut media: ResMut<Assets<ScatteringM
         DirectionalLight {
             illuminance: light_consts::lux::RAW_SUNLIGHT,
             color: Color::WHITE,
-            shadow_maps_enabled: true,
+            shadow_maps_enabled: !no_shadows,
             ..default()
         },
         SunDisk::EARTH,
         CascadeShadowConfigBuilder {
-            num_cascades: 2,
-            first_cascade_far_bound: 70.0,
-            maximum_distance: 700.0,
+            num_cascades: 1,
+            first_cascade_far_bound: 120.0,
+            maximum_distance: 400.0,
             ..default()
         }
         .build(),
@@ -137,6 +222,7 @@ pub fn advance_clock(time: Res<Time>, mut cycle: ResMut<DayCycle>) {
 
 #[allow(clippy::too_many_arguments)]
 pub fn update_environment(
+    time: Res<Time>,
     cycle: Res<DayCycle>,
     mut sun_q: Query<&mut DirectionalLight, (With<SunLight>, Without<MoonLight>)>,
     mut moon_q: Query<&mut DirectionalLight, (With<MoonLight>, Without<SunLight>)>,
@@ -146,7 +232,11 @@ pub fn update_environment(
     mats: Res<CityMaterials>,
     mut lamp_lights: Query<(&mut PointLight, &LampLight, &mut Visibility)>,
     mut last_hour: Local<f32>,
+    mut last_phase: Local<Option<TimeOfDayPhase>>,
+    mut emissive_accum: Local<f32>,
+    opts: Option<Res<crate::dev::DevOptions>>,
 ) {
+    let no_shadows = opts.map(|o| o.no_shadows).unwrap_or(false);
     let hour = cycle.hour;
     // Every output below is a pure function of `hour`. When the clock is paused
     // or speed is zero the hour does not move, so skip the whole update: this
@@ -155,6 +245,18 @@ pub fn update_environment(
         return;
     }
     *last_hour = hour;
+
+    // Log phase transitions (for music / lighting logic groundwork).
+    let phase = cycle.phase();
+    if *last_phase != Some(phase) {
+        info!(
+            "time: phase changed to {:?} at hour {:.2} (music: {})",
+            phase,
+            hour,
+            phase.music_asset_path()
+        );
+        *last_phase = Some(phase);
+    }
 
     // ---- Sun & moon geometry ---------------------------------------------------
     let s = (hour - SUNRISE_HOUR) / (SUNSET_HOUR - SUNRISE_HOUR);
@@ -191,7 +293,7 @@ pub fn update_environment(
     if let Ok(mut light) = sun_q.single_mut() {
         light.color = lin_to_color(sun_col);
         light.illuminance = light_consts::lux::RAW_SUNLIGHT * sun_factor;
-        light.shadow_maps_enabled = sun_factor > 0.01;
+        light.shadow_maps_enabled = !no_shadows && sun_factor > 0.01;
     }
     if let Ok(mut tf) = sun_tf.single_mut() {
         let dir = if sun_dir.length_squared() > 0.5 {
@@ -233,6 +335,15 @@ pub fn update_environment(
     }
 
     // ---- Emissive materials -----------------------------------------------------
+    // Throttle emissive updates to 10 Hz — the values change very slowly
+    // (over game hours), so per-frame updates are imperceptible and wasteful.
+    // Sun/moon/lamp position updates above remain at full frame rate.
+    *emissive_accum += time.delta_secs();
+    if *emissive_accum < 0.1 {
+        return;
+    }
+    *emissive_accum = 0.0;
+
     let set_emissive =
         |std_mats: &mut Assets<StandardMaterial>, h: &Handle<StandardMaterial>, e: LinearRgba| {
             if let Some(mut m) = std_mats.get_mut(h) {
@@ -290,6 +401,84 @@ pub fn update_environment(
     }
 }
 
+/// Ограничивает число активных PointLight до `StreetLightConfig::max_active_lights`.
+///
+/// Запускается ПОСЛЕ `update_environment`: если фонари включены (вечер/ночь),
+/// показываются только ближайшие к камере фонари с реальным светом;
+/// остальные скрываются (их emissive-свечение остаётся). Днём все скрыты.
+/// Cache for street light budget: last camera position + sorted light list.
+type LightSortCache = (Vec3, Vec<(f32, Entity)>);
+
+pub fn update_street_light_budget(
+    cycle: Res<DayCycle>,
+    config: Res<StreetLightConfig>,
+    camera_q: Query<&Transform, (With<Camera3d>, Without<LampLight>)>,
+    mut lamp_q: Query<(Entity, &Transform, &LampLight, &mut Visibility), With<PointLight>>,
+    mut cache: Local<Option<LightSortCache>>,
+    mut daytime_hidden: Local<bool>,
+) {
+    let Ok(cam_tf) = camera_q.single() else {
+        return;
+    };
+    let cam_pos = cam_tf.translation;
+
+    // Lamp factor: same formula as in update_environment.
+    let sun_elev = sun_elevation_deg(cycle.hour);
+    let lamp = 1.0 - smoothstep(-2.0, 4.0, sun_elev);
+    let lamps_on = lamp > 0.02;
+
+    if !lamps_on {
+        // Daytime: hide all lamp lights. Only iterate once — after that,
+        // all lights are already hidden, so skip the per-frame loop.
+        if !*daytime_hidden {
+            for (_entity, _tf, _lamp, mut vis) in lamp_q.iter_mut() {
+                if *vis != Visibility::Hidden {
+                    *vis = Visibility::Hidden;
+                }
+            }
+            *daytime_hidden = true;
+        }
+        return;
+    }
+    *daytime_hidden = false;
+
+    // Collect and sort lamp lights by distance to camera, with caching:
+    // if the camera hasn't moved more than 2m, reuse the cached sort order.
+    // This eliminates the O(n log n) sort in most frames.
+    let needs_resort = match &*cache {
+        Some((cached_pos, _)) => cached_pos.distance(cam_pos) > 2.0,
+        None => true,
+    };
+    if needs_resort {
+        let mut lights: Vec<(f32, Entity)> = lamp_q
+            .iter()
+            .map(|(entity, tf, _lamp, _vis)| {
+                let dist = tf.translation.distance(cam_pos);
+                (dist, entity)
+            })
+            .collect();
+        lights.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        *cache = Some((cam_pos, lights));
+    }
+    let lights = &cache.as_ref().unwrap().1;
+
+    let max_active = config.max_active_lights;
+    let light_range = config.light_range;
+    for (rank, (dist, entity)) in lights.iter().enumerate() {
+        if let Ok((_entity, _tf, _lamp, mut vis)) = lamp_q.get_mut(*entity) {
+            // Only show lights that are both in the top-N and within range.
+            let target = if rank < max_active && *dist <= light_range {
+                Visibility::Visible
+            } else {
+                Visibility::Hidden
+            };
+            if *vis != target {
+                *vis = target;
+            }
+        }
+    }
+}
+
 /// Solar elevation in degrees for a given time of day `[0, 24)`.
 pub fn sun_elevation_deg(hour: f32) -> f32 {
     let s = (hour - SUNRISE_HOUR) / (SUNSET_HOUR - SUNRISE_HOUR);
@@ -316,6 +505,110 @@ mod tests {
         assert_eq!(smoothstep(0.0, 1.0, 1.0), 1.0);
         assert_eq!(smoothstep(0.0, 1.0, 2.0), 1.0);
         assert!((smoothstep(0.0, 1.0, 0.5) - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn time_of_day_phase_boundaries() {
+        // Night: [0, 6)
+        assert_eq!(TimeOfDayPhase::from_hour(0.0), TimeOfDayPhase::Night);
+        assert_eq!(TimeOfDayPhase::from_hour(5.999), TimeOfDayPhase::Night);
+        // Morning: [6, 12)
+        assert_eq!(TimeOfDayPhase::from_hour(6.0), TimeOfDayPhase::Morning);
+        assert_eq!(TimeOfDayPhase::from_hour(11.999), TimeOfDayPhase::Morning);
+        // Day: [12, 18)
+        assert_eq!(TimeOfDayPhase::from_hour(12.0), TimeOfDayPhase::Day);
+        assert_eq!(TimeOfDayPhase::from_hour(17.999), TimeOfDayPhase::Day);
+        // Evening: [18, 24)
+        assert_eq!(TimeOfDayPhase::from_hour(18.0), TimeOfDayPhase::Evening);
+        assert_eq!(TimeOfDayPhase::from_hour(23.999), TimeOfDayPhase::Evening);
+    }
+
+    #[test]
+    fn time_of_day_phase_handles_wraparound() {
+        // Hours outside [0, 24) must wrap correctly via rem_euclid(24)
+        assert_eq!(TimeOfDayPhase::from_hour(24.0), TimeOfDayPhase::Night); // 24 → 0
+        assert_eq!(TimeOfDayPhase::from_hour(30.0), TimeOfDayPhase::Morning); // 30 → 6
+        assert_eq!(TimeOfDayPhase::from_hour(-1.0), TimeOfDayPhase::Evening); // -1 → 23
+        assert_eq!(TimeOfDayPhase::from_hour(-6.0), TimeOfDayPhase::Evening); // -6 → 18
+        assert_eq!(TimeOfDayPhase::from_hour(-12.0), TimeOfDayPhase::Day); // -12 → 12
+        assert_eq!(TimeOfDayPhase::from_hour(-18.0), TimeOfDayPhase::Morning); // -18 → 6
+    }
+
+    #[test]
+    fn time_of_day_phase_no_nan_inf() {
+        // Phase detection must not panic on any float input
+        for h in [
+            -100.0,
+            -1.0,
+            0.0,
+            6.0,
+            12.0,
+            18.0,
+            24.0,
+            100.0,
+            f32::NAN,
+            f32::INFINITY,
+        ] {
+            let _ = TimeOfDayPhase::from_hour(h); // must not panic
+        }
+    }
+
+    #[test]
+    fn day_cycle_phase_method() {
+        let cycle = DayCycle {
+            hour: 14.0,
+            ..default()
+        };
+        assert_eq!(cycle.phase(), TimeOfDayPhase::Day);
+
+        let cycle = DayCycle {
+            hour: 3.0,
+            ..default()
+        };
+        assert_eq!(cycle.phase(), TimeOfDayPhase::Night);
+    }
+
+    #[test]
+    fn music_asset_paths_are_defined() {
+        assert_eq!(
+            TimeOfDayPhase::Night.music_asset_path(),
+            "audio/suno/night.ogg"
+        );
+        assert_eq!(
+            TimeOfDayPhase::Morning.music_asset_path(),
+            "audio/suno/morning.ogg"
+        );
+        assert_eq!(TimeOfDayPhase::Day.music_asset_path(), "audio/suno/day.ogg");
+        assert_eq!(
+            TimeOfDayPhase::Evening.music_asset_path(),
+            "audio/suno/evening.ogg"
+        );
+    }
+
+    #[test]
+    fn hours_per_second_24min_is_correct() {
+        // 24 game hours / 1440 real seconds = 1/60 hour per second
+        assert!((HOURS_PER_SECOND_24MIN - 1.0 / 60.0).abs() < 1e-6);
+        // Full day at this speed takes 24 * 60 = 1440 seconds = 24 minutes
+        let seconds_per_day = 24.0 / HOURS_PER_SECOND_24MIN;
+        assert!((seconds_per_day - 1440.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn street_light_config_defaults() {
+        let config = StreetLightConfig::default();
+        assert_eq!(config.max_active_lights, 20);
+        assert!(config.light_range > 0.0);
+    }
+
+    #[test]
+    fn street_light_config_custom() {
+        let config = StreetLightConfig {
+            max_active_lights: 10,
+            light_range: 40.0,
+        };
+        assert_eq!(config.max_active_lights, 10);
+        assert!((config.light_range - 40.0).abs() < 1e-6);
     }
 }
 
@@ -418,6 +711,113 @@ mod ecs_tests {
             (0.0..24.0).contains(&cycle.hour),
             "hour must wrap into [0, 24), got {}",
             cycle.hour
+        );
+    }
+
+    #[test]
+    fn street_light_budget_limits_active_lights() {
+        // Headless test: spawn a camera and 30 lamp lights at night,
+        // verify that only max_active_lights remain visible.
+        use bevy::prelude::*;
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(DayCycle {
+                hour: 23.0, // night: lamps should be on
+                ..default()
+            })
+            .insert_resource(StreetLightConfig {
+                max_active_lights: 5,
+                light_range: 1000.0, // large range so distance doesn't filter
+            })
+            .add_systems(Update, update_street_light_budget);
+
+        // Spawn a camera at origin.
+        app.world_mut()
+            .spawn((Camera3d::default(), Transform::from_xyz(0.0, 0.0, 0.0)));
+
+        // Spawn 30 lamp lights in a row along +X, each 1m apart.
+        for i in 0..30 {
+            app.world_mut().spawn((
+                PointLight {
+                    intensity: 100.0,
+                    ..default()
+                },
+                LampLight {
+                    base_intensity: 100.0,
+                },
+                Transform::from_xyz(i as f32, 0.0, 0.0),
+                Visibility::Visible,
+            ));
+        }
+
+        app.update();
+
+        // Count visible lamp lights.
+        let mut visible_count = 0;
+        let mut q = app
+            .world_mut()
+            .query_filtered::<&Visibility, With<LampLight>>();
+        for vis in q.iter(app.world()) {
+            if *vis == Visibility::Visible {
+                visible_count += 1;
+            }
+        }
+
+        assert_eq!(
+            visible_count, 5,
+            "expected 5 visible lights (max_active_lights), got {}",
+            visible_count
+        );
+    }
+
+    #[test]
+    fn street_light_budget_hides_all_in_daytime() {
+        // Daytime: all lamp lights should be hidden regardless of distance.
+        use bevy::prelude::*;
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(DayCycle {
+                hour: 13.0, // day: lamps should be off
+                ..default()
+            })
+            .insert_resource(StreetLightConfig::default())
+            .add_systems(Update, update_street_light_budget);
+
+        app.world_mut()
+            .spawn((Camera3d::default(), Transform::from_xyz(0.0, 0.0, 0.0)));
+
+        for i in 0..10 {
+            app.world_mut().spawn((
+                PointLight {
+                    intensity: 100.0,
+                    ..default()
+                },
+                LampLight {
+                    base_intensity: 100.0,
+                },
+                Transform::from_xyz(i as f32, 0.0, 0.0),
+                Visibility::Visible,
+            ));
+        }
+
+        app.update();
+
+        let mut visible_count = 0;
+        let mut q = app
+            .world_mut()
+            .query_filtered::<&Visibility, With<LampLight>>();
+        for vis in q.iter(app.world()) {
+            if *vis == Visibility::Visible {
+                visible_count += 1;
+            }
+        }
+
+        assert_eq!(
+            visible_count, 0,
+            "expected 0 visible lights in daytime, got {}",
+            visible_count
         );
     }
 }
