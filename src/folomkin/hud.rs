@@ -41,6 +41,7 @@ pub enum AdaptiveLayout {
     NavigatorWrap,
     NavigatorCard,
     StatusPanel,
+    BuffBadge,
     DubrovkaBanner,
     ToastWrap,
     ModalCard,
@@ -304,8 +305,10 @@ pub fn setup_gameplay_hud(mut commands: Commands, assets: Res<AssetServer>) {
             // Бейдж баффа цикория
             p.spawn((
                 PanelKind::BuffBadge,
+                AdaptiveLayout::BuffBadge,
                 Visibility::Hidden,
                 Node {
+                    display: Display::None,
                     margin: UiRect::top(px(4.0)),
                     padding: UiRect::axes(px(10.0), px(4.0)),
                     border_radius: BorderRadius::all(px(8.0)),
@@ -1461,7 +1464,11 @@ pub fn update_gameplay_hud(
         match kind {
             AdaptiveLayout::NavigatorWrap => {
                 if is_mob && is_port {
-                    node.top = px(94.0);
+                    node.top = px(if shift.chicory_timer > 0.0 {
+                        138.0
+                    } else {
+                        112.0
+                    });
                     node.left = percent(2.5);
                     node.width = percent(95.0);
                 } else if short_land {
@@ -1507,10 +1514,24 @@ pub fn update_gameplay_hud(
                     node.row_gap = px(5.0);
                 }
             }
+            AdaptiveLayout::BuffBadge => {
+                let want = if shift.chicory_timer > 0.0 {
+                    Display::Flex
+                } else {
+                    Display::None
+                };
+                if node.display != want {
+                    node.display = want;
+                }
+            }
             AdaptiveLayout::DubrovkaBanner => {
                 if is_mob && is_port {
                     node.left = px(10.0);
-                    node.top = px(146.0);
+                    node.top = px(if shift.chicory_timer > 0.0 {
+                        190.0
+                    } else {
+                        164.0
+                    });
                     node.padding = UiRect::axes(px(12.0), px(7.0));
                 } else if short_land {
                     node.left = px(10.0);

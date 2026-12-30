@@ -307,7 +307,7 @@ pub fn update_mobile_input(
         if mobile.active_touch.is_none() {
             let any_btn_pressed = pressed_btns.iter().any(|p| p.is_some());
             if !any_btn_pressed {
-                let top_safe = if mobile.is_portrait { 142.0 } else { 58.0 };
+                let top_safe = if mobile.is_portrait { 162.0 } else { 58.0 };
                 let action_visible = mobile.is_mobile
                     && shift.modal == ActiveModal::None
                     && (shift.near_shop
