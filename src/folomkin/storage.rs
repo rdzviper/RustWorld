@@ -215,6 +215,9 @@ mod web_bridge {
 
         #[wasm_bindgen(js_namespace = window, js_name = __folomkinIsTyping)]
         pub fn js_is_typing() -> bool;
+
+        #[wasm_bindgen(js_namespace = window, js_name = __folomkinQueryParam)]
+        pub fn js_query_param(name: &str) -> String;
     }
 }
 
@@ -256,6 +259,27 @@ pub fn is_typing_in_ui() -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     {
         false
+    }
+}
+
+/// Читает query-параметр URL в WASM (например `?ny=0`) или env `RW_<NAME>` на native.
+pub fn query_param(name: &str) -> Option<String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let v = web_bridge::js_query_param(name);
+        let trimmed = v.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::env::var(format!("RW_{}", name.to_ascii_uppercase()))
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
     }
 }
 

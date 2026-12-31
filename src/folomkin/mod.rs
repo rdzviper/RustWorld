@@ -7,6 +7,7 @@ pub mod collisions;
 pub mod dubrovka;
 pub mod hud;
 pub mod mobile;
+pub mod new_year;
 pub mod orders;
 pub mod pee;
 pub mod rare_missions;
@@ -41,10 +42,12 @@ pub struct FolomkinGamePlugin;
 impl Plugin for FolomkinGamePlugin {
     fn build(&self, app: &mut App) {
         let profile = storage::load_profile();
+        let new_year_event = new_year::NewYearEvent::from_env_or_url();
         let mut rare_hub = rare_missions::RareMissionHub::default();
         rare_hub.reset(&profile);
         app.insert_resource(ShiftState::default())
             .insert_resource(profile)
+            .insert_resource(new_year_event)
             .insert_resource(rare_hub)
             .init_resource::<orders::ActiveOrder>()
             .init_resource::<collisions::WorldColliders>()
@@ -52,6 +55,7 @@ impl Plugin for FolomkinGamePlugin {
             .init_resource::<teamlead::TeamleadMission>()
             .init_resource::<mobile::MobileInput>()
             .init_resource::<pee::PeeVfxState>()
+            .init_resource::<new_year::FireworkState>()
             .add_systems(
                 Startup,
                 (
@@ -62,6 +66,8 @@ impl Plugin for FolomkinGamePlugin {
                     dubrovka::spawn_dubrovka_world,
                     teamlead::spawn_teamlead_world,
                     pee::spawn_pee_vfx,
+                    new_year::apply_winter_world.run_if(new_year::is_enabled),
+                    new_year::spawn_snow_and_fireworks.run_if(new_year::is_enabled),
                 )
                     .in_set(SetupSet::Environment),
             )
@@ -93,6 +99,11 @@ impl Plugin for FolomkinGamePlugin {
                         .chain(),
                 )
                     .chain(),
+            )
+            .add_systems(
+                Update,
+                (new_year::update_snowflakes, new_year::update_fireworks)
+                    .run_if(new_year::is_enabled),
             );
     }
 }

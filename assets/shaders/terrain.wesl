@@ -16,6 +16,7 @@ import bevy_pbr::render::{
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var normal_smp: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(104) var arm_tex: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var arm_smp: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(106) var<uniform> winter_params: vec4<f32>;
 
 const GRASS: i32 = 0;
 const EARTH: i32 = 1;
@@ -212,8 +213,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var ao = mix(s.ao, rock_ao, w_rock);
     var roughness = mix(s.roughness, rock_rough, w_rock);
 
-    // Snow settles on the high, gentler ground.
-    let w_snow = smoothstep(54.0, 66.0, world.y + (n_mid - 0.5) * 10.0) * (1.0 - smoothstep(0.4, 0.65, slope));
+    // Snow settles on the high, gentler ground (or across the island when winter_params.x > 0).
+    let w_alt_snow = smoothstep(54.0, 66.0, world.y + (n_mid - 0.5) * 10.0);
+    let w_winter = winter_params.x * (1.0 - weights.b) * (1.0 - weights.r * 0.65);
+    let w_snow = max(w_alt_snow, w_winter) * (1.0 - smoothstep(0.4, 0.65, slope));
     if w_snow > 0.001 {
         let snow = planar(SNOW, xz, 4.0, dx, dy);
         let snow_n = normalize(t * snow.normal.x + b * snow.normal.y + geo_n * snow.normal.z);

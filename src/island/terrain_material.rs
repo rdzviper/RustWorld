@@ -38,6 +38,9 @@ pub struct TerrainExtension {
     #[texture(104, dimension = "2d_array")]
     #[sampler(105)]
     pub arm: Handle<Image>,
+    /// `x = 1.0` enables full-island snow cover (New Year event); `0.0` = default summer.
+    #[uniform(106)]
+    pub winter_params: Vec4,
 }
 
 impl MaterialExtension for TerrainExtension {
@@ -83,6 +86,7 @@ pub fn create(
             albedo: images.add(albedo),
             normal: images.add(normal),
             arm: images.add(arm),
+            winter_params: Vec4::ZERO,
         },
     })
 }
@@ -175,6 +179,7 @@ pub fn create_wasm(
             albedo,
             normal,
             arm,
+            winter_params: Vec4::ZERO,
         },
     });
     let load_layer = |map: &str| {

@@ -956,6 +956,14 @@
       return Boolean(el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA"));
     };
 
+    window.__folomkinQueryParam = (name) => {
+      try {
+        return new URLSearchParams(window.location.search).get(name) || "";
+      } catch {
+        return "";
+      }
+    };
+
     renderBoards();
 
     function showError(html) {
