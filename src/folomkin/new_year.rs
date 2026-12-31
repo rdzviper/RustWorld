@@ -5,9 +5,12 @@
 
 use std::f32::consts::TAU;
 
+use bevy::asset::RenderAssetUsages;
+use bevy::image::{Image, ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::light::NotShadowCaster;
 use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 use crate::city::materials::emissive_rgb;
 use crate::city::mesh_builder::MeshBuilder;
@@ -26,9 +29,9 @@ pub const NEW_YEAR_EVENT_ENABLED: bool = true;
 const SNOW_COUNT_DESKTOP: usize = 220;
 const SNOW_COUNT_MOBILE: usize = 110;
 const SNOW_HALF_XZ: f32 = 18.0;
-const SNOW_HALF_Y: f32 = 11.0;
+const SNOW_HEIGHT: f32 = 18.0;
 
-const MAX_ROCKETS: usize = 3;
+const MAX_ROCKETS: usize = 5;
 const SPARKS_PER_ROCKET: usize = 28;
 const FIREWORK_PALETTE: [u32; 6] = [
     0xFFD84D, // золото
@@ -146,12 +149,12 @@ pub fn apply_winter_world(
 }
 
 // ---------------------------------------------------------------------------
-// 3D-снежинки и салют (пулы без runtime-аллокаций)
+// 3D-снежинки (картинка 6-лучевой снежинки) и салют
 // ---------------------------------------------------------------------------
 
 #[derive(Component)]
 pub struct Snowflake {
-    /// Смещение внутри тороидального объёма вокруг камеры.
+    /// X/Z смещение вокруг камеры, Y в `[0, SNOW_HEIGHT)` над нижней границей объёма.
     pub offset: Vec3,
     pub fall_speed: f32,
     pub sway_phase: f32,
@@ -185,7 +188,6 @@ struct RocketSlot {
     burst_pos: Vec3,
     color: Color,
     spark_scale: f32,
-    /// Базовая скорость и масштаб каждой искры (рассчитываются при запуске ракеты).
     spark_dirs: [Vec3; SPARKS_PER_ROCKET],
     spark_speeds: [f32; SPARKS_PER_ROCKET],
 }
@@ -220,8 +222,8 @@ impl Default for FireworkState {
     fn default() -> Self {
         Self {
             rng: Rng::new(0x2026_1231_CAFE_BABE),
-            // Первый салют запускаем быстро после входа, чтобы ивент был сразу заметен.
-            salvo_timer: 5.5,
+            // Первый залп запускаем почти сразу после входа, чтобы ивент был виден мгновенно.
+            salvo_timer: 2.0,
             queued_in_salvo: 0,
             stagger_timer: 0.0,
             slots: std::array::from_fn(|_| RocketSlot::default()),
@@ -242,6 +244,110 @@ fn is_mobile_viewport() -> bool {
     false
 }
 
+#[inline]
+fn dist_to_segment(p: Vec2, a: Vec2, b: Vec2) -> f32 {
+    let ab = b - a;
+    let t = ((p - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
+    (p - (a + ab * t)).length()
+}
+
+/// Генерирует RGBA-текстуру 64×64 резной 6-лучевой снежинки (0 КБ внешних ассетов).
+fn generate_snowflake_rgba(size: u32) -> Vec<u8> {
+    let mut data = Vec::with_capacity((size * size * 4) as usize);
+    let sector_angle = TAU / 6.0;
+    let half_sector = sector_angle * 0.5;
+    let branch_dir = Vec2::new(0.5, 0.866_025_4); // 60° от основного луча
+
+    for py in 0..size {
+        for px in 0..size {
+            let x = ((px as f32 + 0.5) / size as f32) * 2.0 - 1.0;
+            let y = ((py as f32 + 0.5) / size as f32) * 2.0 - 1.0;
+            let r = (x * x + y * y).sqrt();
+            let ang = y.atan2(x);
+            let local_ang = (ang.rem_euclid(sector_angle) - half_sector).abs();
+            let p = Vec2::new(r * local_ang.cos(), r * local_ang.sin());
+
+            // Главный луч, 3 пары веточек и шестигранный центр.
+            let d_stem = dist_to_segment(p, Vec2::ZERO, Vec2::new(0.88, 0.0)) - 0.050;
+            let d_b1 = dist_to_segment(
+                p,
+                Vec2::new(0.30, 0.0),
+                Vec2::new(0.30, 0.0) + branch_dir * 0.18,
+            ) - 0.038;
+            let d_b2 = dist_to_segment(
+                p,
+                Vec2::new(0.52, 0.0),
+                Vec2::new(0.52, 0.0) + branch_dir * 0.28,
+            ) - 0.038;
+            let d_b3 = dist_to_segment(
+                p,
+                Vec2::new(0.72, 0.0),
+                Vec2::new(0.72, 0.0) + branch_dir * 0.16,
+            ) - 0.034;
+            let d_core = (p.x - 0.13).max(r - 0.15);
+
+            let d = d_stem.min(d_b1).min(d_b2).min(d_b3).min(d_core);
+            // Мягкий антиалиасинг ~1.5 пикселя по краю кристалла.
+            let aa = 0.045;
+            let alpha = ((aa - d) / (2.0 * aa)).clamp(0.0, 1.0);
+            let a_u8 = (alpha * 255.0).round() as u8;
+            if a_u8 > 0 {
+                // Чуть голубоватый оттенок ближе к центру кристалла.
+                let sheen = (1.0 - r).clamp(0.0, 1.0);
+                let red = (238.0 + 17.0 * sheen).min(255.0) as u8;
+                let green = (246.0 + 9.0 * sheen).min(255.0) as u8;
+                data.extend_from_slice(&[red, green, 255, a_u8]);
+            } else {
+                data.extend_from_slice(&[240, 248, 255, 0]);
+            }
+        }
+    }
+    data
+}
+
+fn generate_snowflake_image(size: u32) -> Image {
+    let mut image = Image::new(
+        Extent3d {
+            width: size,
+            height: size,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        generate_snowflake_rgba(size),
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::ClampToEdge,
+        address_mode_v: ImageAddressMode::ClampToEdge,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        mipmap_filter: ImageFilterMode::Linear,
+        ..default()
+    });
+    image
+}
+
+/// Квад в плоскости XY с нормалью `+Z` (для billboard-ориентации к камере).
+fn build_snowflake_quad(half_size: f32) -> Mesh {
+    let mut b = MeshBuilder::new();
+    let s = half_size;
+    b.add_quad_uv(
+        Vec3::new(-s, -s, 0.0),
+        Vec3::new(s, -s, 0.0),
+        Vec3::new(s, s, 0.0),
+        Vec3::new(-s, s, 0.0),
+        Color::WHITE,
+        [
+            Vec2::new(0.0, 1.0),
+            Vec2::new(1.0, 1.0),
+            Vec2::new(1.0, 0.0),
+            Vec2::new(0.0, 0.0),
+        ],
+    );
+    b.build()
+}
+
 fn build_crystal_mesh(radius: f32, half_height: f32) -> Mesh {
     let mut b = MeshBuilder::new();
     b.add_octahedron(Vec3::ZERO, radius, half_height, Color::WHITE);
@@ -252,46 +358,54 @@ fn build_crystal_mesh(radius: f32, half_height: f32) -> Mesh {
 pub fn spawn_snow_and_fireworks(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut fw: ResMut<FireworkState>,
 ) {
-    // ---- Снежинки -----------------------------------------------------------
+    // ---- Снежинки (billboard-спрайты с резной текстурой 64×64) --------------
     let flake_count = if is_mobile_viewport() {
         SNOW_COUNT_MOBILE
     } else {
         SNOW_COUNT_DESKTOP
     };
-    let flake_mesh = meshes.add(build_crystal_mesh(0.045, 0.052));
-    // Умеренное emissive под Exposure::SUNLIGHT делает снежинки заметными и ночью.
+    let flake_tex = images.add(generate_snowflake_image(64));
+    let flake_mesh = meshes.add(build_snowflake_quad(0.085));
+    // AlphaMode::Mask полностью отсекает прозрачный фон квада (никаких «квадратов»),
+    // а слабое emissive ниже порога Bloom сохраняет видимость ночью без засвета.
     let flake_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.95, 0.98, 1.0),
-        emissive: LinearRgba::rgb(130.0, 155.0, 190.0),
-        perceptual_roughness: 0.4,
+        base_color: Color::srgb(0.96, 0.98, 1.0),
+        base_color_texture: Some(flake_tex),
+        emissive: LinearRgba::rgb(42.0, 50.0, 62.0),
+        alpha_mode: AlphaMode::Mask(0.35),
+        cull_mode: None,
+        double_sided: false,
+        perceptual_roughness: 0.65,
+        diffuse_transmission: 0.5,
         ..default()
     });
     let mut rng = Rng::new(0x5A0F_1A4E_2026);
     for idx in 0..flake_count {
         let offset = Vec3::new(
             rng.range(-SNOW_HALF_XZ, SNOW_HALF_XZ),
-            rng.range(-SNOW_HALF_Y, SNOW_HALF_Y),
+            rng.range(0.0, SNOW_HEIGHT),
             rng.range(-SNOW_HALF_XZ, SNOW_HALF_XZ),
         );
-        let scale = rng.range(0.65, 1.45);
+        let scale = rng.range(0.7, 1.45);
         commands.spawn((
             Name::new(format!("Snowflake_{idx}")),
             Snowflake {
                 offset,
-                fall_speed: rng.range(1.6, 2.8),
+                fall_speed: rng.range(1.4, 2.5),
                 sway_phase: rng.range(0.0, TAU),
                 sway_freq: rng.range(0.8, 1.7),
                 sway_amp: rng.range(0.35, 0.95),
-                spin_speed: rng.range(-2.2, 2.2),
+                spin_speed: rng.range(-1.8, 1.8),
                 scale,
             },
             NotShadowCaster,
             Mesh3d(flake_mesh.clone()),
             MeshMaterial3d(flake_mat.clone()),
-            Transform::from_translation(Vec3::new(CITY_X, 20.0, CITY_Z) + offset)
+            Transform::from_translation(Vec3::new(CITY_X, 4.0, CITY_Z) + offset)
                 .with_scale(Vec3::splat(scale)),
         ));
     }
@@ -338,7 +452,17 @@ fn wrap_offset(v: f32, half: f32) -> f32 {
     (v + half).rem_euclid(span) - half
 }
 
-/// Движение 3D-снежинок в тороидальном объёме вокруг активной камеры.
+#[inline]
+fn step_snowflake_y(offset_y: f32, fall_speed: f32, dt: f32) -> f32 {
+    (offset_y - fall_speed * dt).rem_euclid(SNOW_HEIGHT)
+}
+
+#[inline]
+fn snow_floor_y(cam_y: f32) -> f32 {
+    (cam_y - 8.0).max(0.2)
+}
+
+/// Движение billboard-снежинок строго вниз в тороидальном объёме вокруг камеры.
 pub fn update_snowflakes(
     time: Res<Time>,
     cam_q: Query<&Transform, (With<Camera3d>, Without<Snowflake>)>,
@@ -350,28 +474,29 @@ pub fn update_snowflakes(
     let dt = time.delta_secs().min(0.1);
     let elapsed = time.elapsed_secs();
     let cam_pos = cam_tf.translation;
+    let cam_rot = cam_tf.rotation;
+    let floor_y = snow_floor_y(cam_pos.y);
 
     for (mut flake, mut tf) in &mut flakes_q {
-        flake.offset.y -= flake.fall_speed * dt;
+        flake.offset.y = step_snowflake_y(flake.offset.y, flake.fall_speed, dt);
         let phase = elapsed * flake.sway_freq + flake.sway_phase;
-        flake.offset.x += (0.55 + phase.sin() * flake.sway_amp) * dt;
-        flake.offset.z += (0.25 + phase.cos() * flake.sway_amp * 0.7) * dt;
-
-        flake.offset.x = wrap_offset(flake.offset.x, SNOW_HALF_XZ);
-        flake.offset.y = wrap_offset(flake.offset.y, SNOW_HALF_Y);
-        flake.offset.z = wrap_offset(flake.offset.z, SNOW_HALF_XZ);
-
-        let mut world = cam_pos + flake.offset;
-        if world.y < 0.15 {
-            world.y = 0.15 + (world.y.abs() % 2.0);
-        }
-        tf.translation = world;
-        tf.rotation = Quat::from_euler(
-            EulerRot::YXZ,
-            elapsed * flake.spin_speed + flake.sway_phase,
-            phase * 0.5,
-            0.0,
+        flake.offset.x = wrap_offset(
+            flake.offset.x + (0.50 + phase.sin() * flake.sway_amp) * dt,
+            SNOW_HALF_XZ,
         );
+        flake.offset.z = wrap_offset(
+            flake.offset.z + (0.22 + phase.cos() * flake.sway_amp * 0.7) * dt,
+            SNOW_HALF_XZ,
+        );
+
+        tf.translation = Vec3::new(
+            cam_pos.x + flake.offset.x,
+            floor_y + flake.offset.y,
+            cam_pos.z + flake.offset.z,
+        );
+        // Поворачиваем картинку снежинки лицом к камере + мягкое кружение вокруг оси взгляда.
+        let roll = elapsed * flake.spin_speed + flake.sway_phase;
+        tf.rotation = cam_rot * Quat::from_rotation_z(roll);
         tf.scale = Vec3::splat(flake.scale);
     }
 }
@@ -384,7 +509,6 @@ pub fn is_festive_night(hour: f32) -> bool {
 
 fn launch_rocket(slot: &mut RocketSlot, rng: &mut Rng, cam_tf: &Transform, in_menu: bool) {
     let (launch_pos, burst_pos, spark_scale) = if in_menu {
-        // В меню камера облетает город сверху — запускаем салют над центром города.
         let x = CITY_X + rng.range(-85.0, 85.0);
         let z = CITY_Z + rng.range(-75.0, 75.0);
         let burst_y = rng.range(55.0, 92.0);
@@ -407,13 +531,12 @@ fn launch_rocket(slot: &mut RocketSlot, rng: &mut Rng, cam_tf: &Transform, in_me
 
     slot.phase = RocketPhase::Rising;
     slot.age = 0.0;
-    slot.duration = rng.range(1.05, 1.4);
+    slot.duration = rng.range(1.0, 1.35);
     slot.launch_pos = launch_pos;
     slot.burst_pos = burst_pos;
     slot.color = hex(*rng.pick(&FIREWORK_PALETTE));
     slot.spark_scale = spark_scale;
 
-    // Сферическое распределение Фибоначчи + небольшой разброс для живой формы шара.
     let golden_angle = 2.399_963_1_f32;
     let ring_mode = rng.chance(0.28);
     let n = SPARKS_PER_ROCKET as f32;
@@ -468,11 +591,11 @@ pub fn update_fireworks(
     fw.salvo_timer -= dt;
     if fw.salvo_timer <= 0.0 && fw.queued_in_salvo == 0 {
         if night {
-            fw.queued_in_salvo = fw.rng.range_i32(2, 3) as u8;
-            fw.salvo_timer = fw.rng.range(10.0, 14.5);
+            fw.queued_in_salvo = fw.rng.range_i32(2, 4) as u8;
+            fw.salvo_timer = fw.rng.range(3.5, 6.5);
         } else {
-            fw.queued_in_salvo = 1;
-            fw.salvo_timer = fw.rng.range(25.0, 31.0);
+            fw.queued_in_salvo = fw.rng.range_i32(1, 2) as u8;
+            fw.salvo_timer = fw.rng.range(7.0, 11.0);
         }
         fw.stagger_timer = 0.0;
     }
@@ -487,13 +610,12 @@ pub fn update_fireworks(
             if let Some(idx) = idle_idx {
                 launch_rocket(&mut fw.slots[idx], &mut fw.rng, cam_tf, in_menu);
                 fw.queued_in_salvo -= 1;
-                fw.stagger_timer = fw.rng.range(0.32, 0.62);
+                fw.stagger_timer = fw.rng.range(0.28, 0.55);
             }
         }
     }
 
     // ---- Шаг симуляции и обновление эмиссивных материалов -------------------
-    // Под Exposure::SUNLIGHT + Bloom::NATURAL днём нужен выше emissive, чтобы вспышка читалась на светлом небе.
     let base_gain = if night { 18_000.0 } else { 32_000.0 };
     for idx in 0..MAX_ROCKETS {
         let slot = &mut fw.slots[idx];
@@ -542,7 +664,6 @@ pub fn update_fireworks(
         let slot = &fw.slots[rocket.0];
         if slot.phase == RocketPhase::Rising {
             let u = (slot.age / slot.duration).clamp(0.0, 1.0);
-            // Плавное замедление к точке подрыва.
             let ease = 1.0 - (1.0 - u).powi(2);
             tf.translation = slot.launch_pos.lerp(slot.burst_pos, ease);
             tf.scale = Vec3::new(0.45, 2.2, 0.45) * slot.spark_scale;
@@ -560,7 +681,6 @@ pub fn update_fireworks(
         if slot.phase == RocketPhase::Burst {
             let t = slot.age;
             let u = (t / slot.duration).clamp(0.0, 1.0);
-            // Интеграл экспоненциального торможения воздуха v0 * (1 - e^(-k*t)) / k.
             let drag_k = 1.45_f32;
             let travel = (1.0 - (-drag_k * t).exp()) / drag_k;
             let dir = slot.spark_dirs[spark.index];
@@ -599,14 +719,14 @@ mod tests {
 
     #[test]
     fn green_filter_catches_foliage_and_skips_stone_wood_bronze() {
-        assert!(is_green(vertex(hex(0x5F9A3C)))); // lawn a
-        assert!(is_green(vertex(hex(0x6EAB48)))); // lawn b
-        assert!(is_green(vertex(hex(0x2F6D2B)))); // lush tree
-        assert!(is_green(vertex(hex(0x2F6B2E)))); // hedge
-        assert!(!is_green(vertex(hex(0xD9D2C2)))); // stone kerb
-        assert!(!is_green(vertex(hex(0x6B4A32)))); // tree trunk
-        assert!(!is_green(vertex(hex(0x4A5A4E)))); // bronze statue
-        assert!(!is_green(vertex(hex(0xD9382E)))); // fruit
+        assert!(is_green(vertex(hex(0x5F9A3C))));
+        assert!(is_green(vertex(hex(0x6EAB48))));
+        assert!(is_green(vertex(hex(0x2F6D2B))));
+        assert!(is_green(vertex(hex(0x2F6B2E))));
+        assert!(!is_green(vertex(hex(0xD9D2C2))));
+        assert!(!is_green(vertex(hex(0x6B4A32))));
+        assert!(!is_green(vertex(hex(0x4A5A4E))));
+        assert!(!is_green(vertex(hex(0xD9382E))));
     }
 
     #[test]
@@ -621,11 +741,23 @@ mod tests {
     }
 
     #[test]
-    fn wrap_offset_keeps_snowflakes_inside_box() {
-        let half = 18.0;
-        let w = wrap_offset(-19.5, half);
-        assert!((w - 16.5).abs() < 1e-4);
-        let w2 = wrap_offset(20.0, half);
-        assert!((w2 - (-16.0)).abs() < 1e-4);
+    fn snowflake_always_falls_downward_and_wraps_to_top() {
+        let floor = snow_floor_y(2.2);
+        assert!((floor - 0.2).abs() < 1e-4);
+        let y0 = 5.0;
+        let y1 = step_snowflake_y(y0, 2.0, 0.1);
+        assert!(y1 < y0, "snowflake must move downward");
+        let wrapped = step_snowflake_y(0.05, 2.0, 0.1);
+        assert!(wrapped > SNOW_HEIGHT - 1.0, "bottom wrap must return to top");
+    }
+
+    #[test]
+    fn snowflake_texture_has_opaque_center_and_transparent_corners() {
+        let size = 64usize;
+        let rgba = generate_snowflake_rgba(size as u32);
+        let alpha_at = |x: usize, y: usize| rgba[(y * size + x) * 4 + 3];
+        assert_eq!(alpha_at(0, 0), 0, "corner must be fully transparent");
+        assert_eq!(alpha_at(size - 1, size - 1), 0, "corner must be transparent");
+        assert!(alpha_at(size / 2, size / 2) > 220, "center must be opaque");
     }
 }
